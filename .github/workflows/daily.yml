@@ -20,7 +20,7 @@ on:
     branches: [main]        # bei Code-Aenderungen sofort neu veroeffentlichen
 
 permissions:
-  contents: read
+  contents: write
   pages: write
   id-token: write
 
@@ -33,6 +33,27 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
+      - name: Lebenszeichen setzen
+        # GitHub schaltet Zeitplaene ab, wenn 60 Tage lang kein Commit ins Repository kommt.
+        # Genau das ist am 15.11.2026 passiert: Der taegliche Lauf veroeffentlicht direkt
+        # nach Pages und macht keinen Commit -- aus GitHubs Sicht war das Repo seit dem
+        # 16.09. tot. Darum setzen wir alle 40 Tage selbst einen Commit.
+        # Ein Push mit GITHUB_TOKEN startet KEINEN neuen Workflow -- keine Endlosschleife.
+        run: |
+          LETZTER=$(git log -1 --format=%ct)
+          TAGE=$(( ( $(date +%s) - LETZTER ) / 86400 ))
+          echo "Letzter Commit liegt $TAGE Tage zurueck."
+          if [ "$TAGE" -lt 40 ]; then
+            echo "Frisch genug - kein Lebenszeichen noetig."
+            exit 0
+          fi
+          date -u +"%Y-%m-%dT%H:%M:%SZ" > .lebenszeichen
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .lebenszeichen
+          git commit -m "Lebenszeichen: haelt den Zeitplan aktiv (GitHub 60-Tage-Regel)"
+          git push
+          echo "Lebenszeichen gesetzt."
       - uses: actions/setup-node@v7
         with:
           node-version: '22'
