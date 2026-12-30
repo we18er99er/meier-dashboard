@@ -4,7 +4,8 @@ const crypto = require('crypto');
 const path = require('path');
 
 const KEY_PATH = path.join(__dirname, 'sa-key.json');
-const GA4_PROPERTY = '333068678';
+const GA4_PROPERTY = '333068678';          // Meier Sanitaer
+const GA4_PROPERTY_BADWERK = '519485320';  // Badwerk Breisgau
 const SC_SITE = 'https://www.meier-shk.com/';
 
 function b64url(input) {
@@ -50,9 +51,9 @@ async function getAccessToken(scopes) {
 function iso(d) { return d.toISOString().slice(0, 10); }
 function daysAgo(n) { const d = new Date(); d.setDate(d.getDate() - n); return d; }
 
-async function ga4RunReport(token, body) {
+async function ga4RunReport(token, body, property) {
   const res = await fetch(
-    `https://analyticsdata.googleapis.com/v1beta/properties/${GA4_PROPERTY}:runReport`,
+    `https://analyticsdata.googleapis.com/v1beta/properties/${property || GA4_PROPERTY}:runReport`,
     { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
   );
   const j = await res.json();
@@ -70,4 +71,4 @@ async function scQuery(token, body) {
   return j;
 }
 
-module.exports = { getAccessToken, ga4RunReport, scQuery, iso, daysAgo, GA4_PROPERTY, SC_SITE };
+module.exports = { getAccessToken, ga4RunReport, scQuery, iso, daysAgo, GA4_PROPERTY, GA4_PROPERTY_BADWERK, SC_SITE };

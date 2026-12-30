@@ -2,6 +2,8 @@
 const fs = require('fs');
 const path = require('path');
 const d = require('./data.json');
+const { ordneZu, ladePlan } = require('./budget');
+const { verschluessle, pruefe } = require('./tresor');
 
 const nf = (n) => new Intl.NumberFormat('de-DE').format(Math.round(n || 0));
 const pf1 = (n) => new Intl.NumberFormat('de-DE', { minimumFractionDigits: 1, maximumFractionDigits: 1 }).format(n || 0);
@@ -25,6 +27,23 @@ function trendBadge(cur, prev, higherIsBetter = true) {
 function light(state) { return `<span class="dot dot-${state}" aria-hidden="true"></span>`; }
 
 const ga = d.ga4, sc = d.searchConsole;
+
+// --- Budget verschluesseln -------------------------------------------------
+// Ohne BUDGET_PASS wird NICHTS eingebettet. Das ist Absicht: lieber ein Reiter,
+// der sagt "noch nicht eingerichtet", als Geschaeftszahlen auf einer oeffentlichen
+// Seite. Der Build bricht ab, wenn die Gegenprobe fehlschlaegt.
+const budgetPass = process.env.BUDGET_PASS || '';
+let budgetTresor = null;
+if (d.budget && budgetPass) {
+  budgetTresor = verschluessle(d.budget, budgetPass);
+  if (!pruefe(budgetTresor, budgetPass, d.budget)) {
+    throw new Error('Budget-Verschluesselung fehlgeschlagen - Gegenprobe stimmt nicht. Build abgebrochen.');
+  }
+  console.log('Budget verschluesselt eingebettet (' + budgetTresor.daten.length + ' Zeichen).');
+} else if (d.budget) {
+  console.log('HINWEIS: BUDGET_PASS fehlt - Budgetzahlen werden NICHT eingebettet.');
+}
+const appCode = fs.readFileSync(path.join(__dirname, 'stax-app.js'), 'utf8');
 
 // ---- KPI values ----
 const visYest = ga.yesterday.totalUsers;
@@ -90,6 +109,49 @@ function topPageRows() {
   ).join('');
 }
 
+// Alle messbaren Ergebnisse - auch die, die (noch) kein Schluesselereignis sind.
+// Gerade das ist die wichtige Information: nur ein Schluesselereignis kann Google Ads
+// importieren und als Erfolg verbuchen.
+function renderZiele() {
+  const e = d.ereignisse;
+  if (!e || !e.last28 || !e.last28.length) {
+    return '<div class="card pending"><p style="margin:0">📌 <b>Wird ergänzt.</b> Die Ereignisliste folgt beim nächsten Lauf.</p></div>';
+  }
+  // Technische Ereignisse, die jede Website meldet - sie sagen nichts ueber Anfragen aus.
+  const technisch = ['page_view', 'session_start', 'first_visit', 'user_engagement', 'scroll', 'click', 'form_start', 'form_submit'];
+  const by7 = {};
+  (e.last7 || []).forEach((x) => { by7[x.name] = x.anzahl; });
+
+  const ergebnisse = e.last28.filter((x) => technisch.indexOf(x.name) < 0);
+  const rest = e.last28.filter((x) => technisch.indexOf(x.name) >= 0);
+
+  const zeile = (x) => `<tr>
+      <td><b>${x.name}</b>${x.istSchluesselereignis ? ' <span class="chip gut">Schlüsselereignis</span>' : ''}</td>
+      <td class="num">${nf(x.anzahl)}</td>
+      <td class="num muted">${nf(by7[x.name] || 0)}</td>
+      <td class="${x.istSchluesselereignis ? 'goodink' : 'muted'}">${x.istSchluesselereignis ? 'zählt in Google Ads' : 'wird nur gemessen'}</td>
+    </tr>`;
+
+  const ohne = ergebnisse.filter((x) => !x.istSchluesselereignis);
+  const hinweis = ohne.length
+    ? `<div class="note warn"><b>${ohne.length === 1 ? 'Ein Ergebnis ist' : ohne.length + ' Ergebnisse sind'} noch kein Schlüsselereignis:</b> ${ohne.map((x) => x.name).join(', ')}. Solange das so bleibt, kann Google Ads ${ohne.length === 1 ? 'es' : 'sie'} nicht als Erfolg verbuchen und steuert die Anzeigen daran vorbei.</div>`
+    : '';
+
+  return `
+  <div class="card scroll">
+    <table><thead><tr><th>Ergebnis</th><th class="num">28 Tage</th><th class="num">7 Tage</th><th>Bedeutung</th></tr></thead>
+    <tbody>${ergebnisse.map(zeile).join('') || '<tr><td colspan="4" class="muted">In den letzten 28 Tagen wurde kein Ergebnis gemessen.</td></tr>'}</tbody></table>
+  </div>
+  ${hinweis}
+  <details class="aufklapp"><summary>Technische Ereignisse anzeigen (${rest.length})</summary>
+  <div class="card scroll" style="margin-top:10px">
+    <table><thead><tr><th>Ereignis</th><th class="num">28 Tage</th><th class="num">7 Tage</th><th>Bedeutung</th></tr></thead>
+    <tbody>${rest.map(zeile).join('')}</tbody></table>
+  </div>
+  <div class="note">Diese meldet jede Website automatisch — Seitenaufrufe, Sitzungsstarts, Scrollen. Sie sind kein Erfolg, sondern Grundrauschen.</div>
+  </details>`;
+}
+
 function renderAds() {
   const a = d.ads;
   if (!a || a.status !== 'live' || !a.campaigns || !a.campaigns.length) {
@@ -99,9 +161,31 @@ function renderAds() {
   const cpc = t28.clicks ? t28.cost / t28.clicks : 0;
   const cpl = t28.conv ? t28.cost / t28.conv : null;
   const camps = a.campaigns.slice().sort((x, y) => y.cost28 - x.cost28);
+  // Marke aus demselben Zuordnungs-Regelwerk wie das Budget, damit beide Tabs
+  // dieselbe Kampagne nie unterschiedlich einsortieren.
+  // Ohne Plan (Secret fehlt) bleibt die Marken-Kennzeichnung einfach leer -
+  // die Kampagnentabelle selbst funktioniert weiter.
+  const geladen = ladePlan();
+  const planPosten = geladen ? geladen.posten : [];
+  const markeVon = (name) => {
+    const id = ordneZu(name, 'Google', planPosten);
+    const p = planPosten.find((x) => x.id === id);
+    return p ? p.marke : '';
+  };
   const rows = camps.map((c) => {
     const ccpc = c.clicks28 ? c.cost28 / c.clicks28 : 0;
-    return `<tr><td>${c.name}</td><td class="num">${nf(c.clicks28)}</td><td class="num">${eur(c.cost28)}</td><td class="num">${eur(ccpc)}</td><td class="num">${nf(c.clicks7)}</td></tr>`;
+    const ccpl = c.conv28 ? c.cost28 / c.conv28 : null;
+    const marke = markeVon(c.name);
+    const st = c.kampagnenstatus || '';
+    const stChip = st && st !== 'Aktiv' ? ` <span class="chip ruht">${st}</span>` : '';
+    return `<tr class="${st && st !== 'Aktiv' ? 'ruhend' : ''}">
+      <td>${c.name}${marke === 'Badwerk' ? ' <span class="chip">Badwerk</span>' : ''}${stChip}</td>
+      <td class="num">${nf(c.clicks28)}</td>
+      <td class="num">${eur(c.cost28)}</td>
+      <td class="num">${eur(ccpc)}</td>
+      <td class="num"><b>${pf1(c.conv28)}</b></td>
+      <td class="num muted">${ccpl ? eur(ccpl) : '–'}</td>
+    </tr>`;
   }).join('');
   return `
   <div class="grid">
@@ -112,10 +196,10 @@ function renderAds() {
   </div>
   <h2 style="margin-top:22px"><span class="em"></span>Kampagnen im Detail <span class="muted" style="font-weight:400;font-size:.85rem">(letzte 28 Tage)</span></h2>
   <div class="card scroll">
-    <table><thead><tr><th>Kampagne</th><th class="num">Klicks 28T</th><th class="num">Kosten 28T</th><th class="num">Ø/Klick</th><th class="num">Klicks 7T</th></tr></thead>
+    <table><thead><tr><th>Kampagne</th><th class="num">Klicks</th><th class="num">Kosten</th><th class="num">Ø/Klick</th><th class="num">Anfragen</th><th class="num">Ø/Anfrage</th></tr></thead>
     <tbody>${rows}</tbody></table>
   </div>
-  <div class="note">Zeigt nur deine <b>aktiven</b> Kampagnen (pausierte werden ausgeblendet). Das <b>Conversion-Tracking läuft seit 08.09.2026</b> — Anfragen werden seitdem gemessen, die Zahl ist aber noch klein und taugt für sich genommen nicht als Urteil über eine Kampagne. Stand der Ads-Zahlen: ${a.stand}.</div>`;
+  <div class="note">Hier stehen <b>alle</b> Kampagnen des Kontos — pausierte und beendete grau und mit Vermerk, damit nichts unbemerkt stillsteht. Das <b>Conversion-Tracking läuft seit 08.09.2026</b> — Anfragen werden seitdem gemessen, die Zahl ist aber noch klein und taugt für sich genommen nicht als Urteil über eine Kampagne. Stand der Ads-Zahlen: ${a.stand}.</div>`;
 }
 
 
@@ -175,14 +259,14 @@ const html = `<meta charset="utf-8">
   :root{
     --bg:#eef2f5; --card:#ffffff; --ink:#152230; --muted:#5b6b7a; --line:#dce4ea;
     --primary:#0e7490; --primary-soft:#e0f2f7; --heat:#ea580c;
-    --green:#15803d; --amber:#b45309; --red:#b91c1c;
+    --green:#15803d; --amber:#b45309; --red:#b91c1c; --gut-soft:#dcfce7;
     --green-bg:#dcfce7; --amber-bg:#fef3c7; --red-bg:#fee2e2;
     --shadow:0 1px 2px rgba(16,32,48,.06),0 4px 16px rgba(16,32,48,.05);
   }
   @media (prefers-color-scheme:dark){:root:not([data-theme=light]){
     --bg:#0e1620; --card:#182430; --ink:#e6edf3; --muted:#93a4b3; --line:#2a3a49;
     --primary:#38bdf8; --primary-soft:#0c2733; --heat:#fb923c;
-    --green:#4ade80; --amber:#fbbf24; --red:#f87171;
+    --green:#4ade80; --amber:#fbbf24; --red:#f87171; --gut-soft:#14321f;
     --green-bg:#0f2e1c; --amber-bg:#332410; --red-bg:#361618;
     --shadow:0 1px 2px rgba(0,0,0,.3),0 6px 20px rgba(0,0,0,.35);
   }}
@@ -199,17 +283,18 @@ const html = `<meta charset="utf-8">
     font-variant-numeric:tabular-nums;-webkit-font-smoothing:antialiased}
   .wrap{max-width:1000px;margin:0 auto;padding:28px 20px 64px}
   header.top{display:flex;flex-wrap:wrap;align-items:baseline;justify-content:space-between;gap:8px;margin-bottom:6px}
-  h1{font-size:1.6rem;margin:0;letter-spacing:-.02em}
+  h1{font-size:1.6rem;margin:0;letter-spacing:-.025em;font-weight:700}
   .themebtn{background:var(--card);border:1px solid var(--line);color:var(--ink);border-radius:20px;padding:6px 13px;font-size:.82rem;cursor:pointer;font-family:inherit;white-space:nowrap}
   .themebtn:hover{border-color:var(--primary)}
-  .sub{color:var(--muted);font-size:.9rem;margin:0 0 24px}
+  .sub{color:var(--muted);font-size:.9rem;margin:0 0 4px}
   .sub b{color:var(--ink)}
   h2{font-size:1.06rem;margin:34px 0 12px;display:flex;align-items:center;gap:9px}
   h2 .em{width:5px;height:20px;border-radius:3px;background:var(--primary);display:inline-block}
   .grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(210px,1fr));gap:14px}
   .card{background:var(--card);border:1px solid var(--line);border-radius:14px;padding:16px 17px;box-shadow:var(--shadow);overflow-x:auto}
-  .kpi .label{font-size:.82rem;color:var(--muted);display:flex;align-items:center;gap:7px;margin-bottom:4px}
-  .kpi .big{font-size:2rem;font-weight:700;letter-spacing:-.02em;line-height:1.1}
+  .kpi .label{font-size:.73rem;color:var(--muted);display:flex;align-items:center;gap:7px;
+    margin-bottom:6px;font-weight:600;letter-spacing:.045em;text-transform:uppercase}
+  .kpi .big{font-size:2.05rem;font-weight:700;letter-spacing:-.03em;line-height:1.05}
   .kpi .row2{display:flex;align-items:center;gap:8px;margin-top:6px;flex-wrap:wrap}
   .kpi .expl{font-size:.8rem;color:var(--muted);margin-top:9px}
   .dot{width:11px;height:11px;border-radius:50%;display:inline-block;flex:none}
@@ -250,6 +335,109 @@ const html = `<meta charset="utf-8">
     .barcell{width:26%}
     .legend{gap:10px 14px}
   }
+
+  /* ---- Reiter ---- */
+  /* Reiter als Segmentschalter - eine zusammenhaengende Leiste statt loser Knoepfe */
+  .tabs{display:inline-flex;gap:3px;margin:20px 0 20px;flex-wrap:wrap;
+    background:var(--card);border:1px solid var(--line);border-radius:12px;
+    padding:4px;box-shadow:var(--shadow)}
+  .tabs .tab{appearance:none;background:none;border:0;
+    padding:9px 18px;font:inherit;font-weight:600;font-size:.93rem;
+    color:var(--muted);cursor:pointer;border-radius:9px;transition:background .13s,color .13s}
+  .tabs .tab:hover{color:var(--ink);background:var(--primary-soft)}
+  .tabs .tab[aria-selected=true]{color:#fff;background:var(--primary)}
+  .tabs .tab:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+  .pane[hidden]{display:none}
+
+  /* ---- Budget ---- */
+  .grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:14px}
+  .grid3{display:grid;grid-template-columns:repeat(auto-fit,minmax(190px,1fr));gap:14px;margin-top:14px}
+  .budget-head .label{font-size:.82rem;color:var(--muted);margin-bottom:4px}
+  .budget-head .big{font-size:2.1rem;font-weight:700;letter-spacing:-.02em;line-height:1.1}
+  .budget-head .expl{font-size:.8rem;color:var(--muted);margin-top:4px}
+  .bh-top{display:flex;justify-content:space-between;gap:18px;flex-wrap:wrap}
+  .bh-rest{text-align:right}
+  .warnink{color:var(--red)} .goodink{color:var(--green)}
+  .jahrbar{height:10px;border-radius:999px;background:var(--line);overflow:hidden;margin:16px 0 0}
+  .jahrbar-fill{height:100%;background:var(--primary);border-radius:999px;transition:width .4s}
+  .lage{margin:14px 0 0;font-size:.92rem;padding-left:12px;border-left:3px solid var(--line)}
+  .lage.green{border-left-color:var(--green)}
+  .lage.amber{border-left-color:var(--amber)}
+  .lage.red{border-left-color:var(--red)}
+  .note.warn{background:var(--amber-bg);border-color:var(--amber)}
+  .kanalkopf{font-weight:700;font-size:.95rem;margin-bottom:8px;color:var(--primary)}
+  .tiny{font-size:.75rem}
+  .chip{display:inline-block;font-size:.68rem;font-weight:600;padding:1px 7px;border-radius:999px;
+    background:var(--primary-soft);color:var(--primary);vertical-align:1px}
+  .budget-monate tr.jetzt{background:var(--primary-soft)}
+  .budget-monate .mname{white-space:nowrap;font-weight:600}
+  .budget-monate,.budget-posten{min-width:460px}
+  .bcell{width:42%;min-width:120px}
+  .bbar{position:relative;height:16px;border-radius:5px;background:var(--bg);overflow:hidden}
+  .bbar-plan{position:absolute;inset:0 auto 0 0;background:var(--line);border-radius:5px}
+  .bbar-ist{position:absolute;inset:0 auto 0 0;border-radius:5px;background:var(--primary)}
+  .bbar-ist.green{background:var(--green)}
+  .bbar-ist.amber{background:var(--amber)}
+  .bbar-ist.red{background:var(--red)}
+  .bbar-ist.kommt{background:transparent}
+  @media (max-width:560px){
+    .bh-rest{text-align:left}
+    .tabs .tab{padding:9px 11px;font-size:.88rem}
+  }
+
+  /* ---- Schloss ---- */
+  .schloss{text-align:center;padding:34px 22px}
+  .schloss-ikon{font-size:2.2rem;line-height:1;margin-bottom:10px;opacity:.85}
+  .schloss h3{margin:0 0 6px;font-size:1.15rem}
+  .schloss p{margin:0 auto 18px;max-width:46ch;font-size:.9rem}
+  #schlossForm{display:flex;gap:8px;justify-content:center;flex-wrap:wrap;align-items:center}
+  #budgetPass{font:inherit;padding:10px 13px;border:1px solid var(--line);border-radius:10px;
+    background:var(--bg);color:var(--ink);min-width:200px}
+  #budgetPass:focus{outline:2px solid var(--primary);outline-offset:1px;border-color:var(--primary)}
+  .knopf{font:inherit;font-weight:600;padding:10px 18px;border:0;border-radius:10px;
+    background:var(--primary);color:#fff;cursor:pointer}
+  .knopf:hover{filter:brightness(1.08)}
+  .knopf.still{background:transparent;color:var(--muted);border:1px solid var(--line);font-weight:500;padding:7px 13px}
+  .knopf.still:hover{color:var(--ink);background:var(--primary-soft)}
+  .merken{flex-basis:100%;font-size:.8rem;color:var(--muted);margin-top:4px}
+  .merken input{vertical-align:-1px;margin-right:4px}
+  .fehler{color:var(--red);font-size:.88rem;margin:14px 0 0 !important}
+
+  /* ---- Filterleiste ---- */
+  .filterleiste{display:flex;gap:16px;align-items:flex-end;flex-wrap:wrap;
+    background:var(--card);border:1px solid var(--line);border-radius:14px;
+    padding:13px 16px;margin-bottom:14px;box-shadow:var(--shadow)}
+  .fl-feld{display:flex;flex-direction:column;gap:5px}
+  .fl-feld>span{font-size:.72rem;font-weight:600;letter-spacing:.04em;
+    text-transform:uppercase;color:var(--muted)}
+  .fl-feld select{font:inherit;padding:8px 11px;border:1px solid var(--line);border-radius:9px;
+    background:var(--bg);color:var(--ink);min-width:172px}
+  .fl-feld select:focus{outline:2px solid var(--primary);outline-offset:1px}
+  .haken{display:flex;gap:14px;padding:8px 0 7px}
+  .haken label{font-size:.9rem;cursor:pointer;white-space:nowrap}
+  .haken input{vertical-align:-2px;margin-right:5px;accent-color:var(--primary)}
+  .filterleiste .knopf.still{margin-left:auto}
+
+  .kanalsumme{float:right;font-weight:500;font-size:.82rem;color:var(--muted)}
+  .budget-monate tbody tr{cursor:pointer}
+  .budget-monate tbody tr:hover{background:var(--primary-soft)}
+  .budget-monate tbody tr.gewaehlt{background:var(--primary-soft);
+    box-shadow:inset 3px 0 0 var(--primary)}
+  .note ul{margin:6px 0 0;padding-left:18px}
+  .note li+li{margin-top:5px}
+
+  .chip.ruht{background:var(--line);color:var(--muted)}
+  .chip.gut{background:var(--gut-soft);color:var(--green)}
+  tr.ruhend td:first-child{opacity:.62}
+  tr.ruhend td.num{color:var(--muted)}
+  .aufklapp{margin-top:14px}
+  .aufklapp>summary{cursor:pointer;font-size:.88rem;color:var(--muted);
+    padding:7px 11px;border:1px solid var(--line);border-radius:9px;
+    display:inline-block;list-style:none;user-select:none}
+  .aufklapp>summary::-webkit-details-marker{display:none}
+  .aufklapp>summary::before{content:'▸ ';font-size:.8em}
+  .aufklapp[open]>summary::before{content:'▾ '}
+  .aufklapp>summary:hover{color:var(--ink);background:var(--primary-soft)}
 </style>
 
 <div class="wrap">
@@ -266,6 +454,28 @@ const html = `<meta charset="utf-8">
     <span>▲ mehr als Vorperiode &nbsp; ▼ weniger</span>
   </div>
 
+  <nav class="tabs" role="tablist" aria-label="Bereiche">
+    <button class="tab" role="tab" data-pane="p-budget" aria-selected="false">Budget</button>
+    <button class="tab" role="tab" data-pane="p-kampagnen" aria-selected="false">Kampagnen</button>
+    <button class="tab" role="tab" data-pane="p-website" aria-selected="true">Website &amp; Suche</button>
+  </nav>
+
+  <section class="pane" id="p-budget" role="tabpanel" hidden>
+    <div id="budgetInhalt">${budgetTresor ? '' : '<div class="card pending"><p style="margin:0">📌 <b>Noch nicht eingerichtet.</b> Für das Budget fehlt das Passwort (GitHub-Secret <code>BUDGET_PASS</code>). Solange es fehlt, werden hier bewusst keine Zahlen veröffentlicht.</p></div>'}</div>
+  </section>
+
+  <section class="pane" id="p-kampagnen" role="tabpanel" hidden>
+    <h2><span class="em"></span>Google Ads (Anzeigen)</h2>
+    ${renderAds()}
+
+    <h2 style="margin-top:22px"><span class="em"></span>Meta-Anzeigen (Facebook &amp; Instagram)</h2>
+    ${renderMeta()}
+
+    <h2 style="margin-top:22px"><span class="em"></span>Was gemessen wird <span class="muted" style="font-weight:400;font-size:.85rem">(alle Ergebnisse)</span></h2>
+    ${renderZiele()}
+  </section>
+
+  <section class="pane" id="p-website" role="tabpanel">
   <h2><span class="em"></span>Auf einen Blick</h2>
   <div class="grid">
     <div class="card kpi">
@@ -331,12 +541,6 @@ const html = `<meta charset="utf-8">
   </div>
   <div class="note"><b>Wichtig zu verstehen:</b> Die meisten Klicks kommen über deinen <b>Namen</b> („Stefan Meier", „Meier Eichstetten"). Das ist top für Bekanntheit, heißt aber: Bei allgemeinen Suchen wie „Bad sanieren" oder „Wärmepumpe" wirst du noch selten gefunden. Genau da setzen die neuen Google-Ads-Kampagnen an — und langfristig die Suchmaschinen-Optimierung.</div>
 
-  <h2><span class="em"></span>Google Ads (Anzeigen)</h2>
-  ${renderAds()}
-
-  <h2><span class="em"></span>Meta-Anzeigen (Facebook &amp; Instagram)</h2>
-  ${renderMeta()}
-
   <h2><span class="em"></span>Kleines Wörterbuch</h2>
   <div class="card gloss">
     <dl>
@@ -351,11 +555,15 @@ const html = `<meta charset="utf-8">
     </dl>
   </div>
 
+  </section>
+
   <footer>
     <p>Diese Seite wird einmal täglich automatisch mit frischen Zahlen neu erstellt. Analytics-Daten bis gestern, Google-Suche-Daten mit ~3 Tagen Verzögerung (so liefert Google sie). Nur-Lese-Zugriff über ein separates Dienstkonto — es werden keine Einstellungen verändert.</p>
     <p>Erstellt: ${dt(d.generatedAt)} Uhr.</p>
   </footer>
 </div>
+<script>window.STAX=${JSON.stringify({ budgetTresor })};</script>
+<script>${appCode}</script>
 <script>
 (function(){
   var root=document.documentElement, btn=document.getElementById('themeBtn');
@@ -367,6 +575,34 @@ const html = `<meta charset="utf-8">
     root.setAttribute('data-theme', next);
     try{ localStorage.setItem('meier-theme', next); }catch(e){}
     updateBtn();
+  });
+})();
+</script>
+<script>
+(function(){
+  var tabs=[].slice.call(document.querySelectorAll('.tabs .tab'));
+  var panes=[].slice.call(document.querySelectorAll('.pane'));
+  if(!tabs.length) return;
+  function zeige(id, merken){
+    var treffer=false;
+    panes.forEach(function(p){ var an=p.id===id; p.hidden=!an; if(an) treffer=true; });
+    if(!treffer) return false;
+    tabs.forEach(function(t){ t.setAttribute('aria-selected', t.dataset.pane===id ? 'true':'false'); });
+    if(merken){ try{ localStorage.setItem('stax-tab', id); }catch(e){} 
+      if(history.replaceState) history.replaceState(null,'','#'+id.replace(/^p-/,'')); }
+    return true;
+  }
+  tabs.forEach(function(t){
+    t.addEventListener('click', function(){ zeige(t.dataset.pane, true); window.scrollTo({top:0,behavior:'smooth'}); });
+  });
+  // Reihenfolge: Adresszeile schlaegt gemerkten Reiter schlaegt Standard.
+  var ausLink = location.hash ? 'p-'+location.hash.slice(1) : null;
+  var gemerkt = null; try{ gemerkt = localStorage.getItem('stax-tab'); }catch(e){}
+  if(!(ausLink && zeige(ausLink,false)) && !(gemerkt && zeige(gemerkt,false))) zeige('p-website',false);
+  // Ein geteilter Link wie .../#budget wechselt den Reiter auch, wenn die Seite
+  // schon offen ist - ein Hash-Wechsel laedt die Seite nicht neu.
+  window.addEventListener('hashchange', function(){
+    if(location.hash) zeige('p'+'-'+location.hash.slice(1), false);
   });
 })();
 </script>

@@ -2,7 +2,8 @@
 // Writes data.json with all metrics used by the dashboard.
 const fs = require('fs');
 const path = require('path');
-const { getAccessToken, ga4RunReport, scQuery, iso, daysAgo } = require('./lib');
+const { getAccessToken, ga4RunReport, scQuery, iso, daysAgo, GA4_PROPERTY, GA4_PROPERTY_BADWERK } = require('./lib');
+const { baueBudget, ladePlan } = require('./budget');
 
 const LEAD_EVENTS = [
   'telefon_click', 'mail_click', 'termin_bad_ausstellung',
@@ -82,12 +83,65 @@ async function ga4Leads(token, from, to) {
   return { total, byEvent: map };
 }
 
+// ALLE Ereignisse einer Property, nicht nur die bekannte Lead-Liste.
+// Die Metrik 'keyEvents' verraet nebenbei, welche davon in GA4 als
+// Schluesselereignis markiert sind - genau die kann Google Ads importieren.
+// Faellt die Metrik aus (aeltere API-Antwort), bleiben wenigstens die Zahlen.
+async function ga4AlleEreignisse(token, from, to, property) {
+  const body = {
+    dateRanges: [{ startDate: iso(from), endDate: iso(to) }],
+    dimensions: [{ name: 'eventName' }],
+    metrics: [{ name: 'eventCount' }, { name: 'keyEvents' }],
+    limit: 200,
+  };
+  let r;
+  try {
+    r = await ga4RunReport(token, body, property);
+  } catch (e) {
+    body.metrics = [{ name: 'eventCount' }];
+    r = await ga4RunReport(token, body, property);
+  }
+  const hatKey = (r.metricHeaders || []).length > 1;
+  return (r.rows || []).map((row) => ({
+    name: row.dimensionValues[0].value,
+    anzahl: num(row.metricValues[0].value),
+    schluessel: hatKey ? num(row.metricValues[1].value) : 0,
+    istSchluesselereignis: hatKey ? num(row.metricValues[1].value) > 0 : null,
+  })).sort((a, b) => b.anzahl - a.anzahl);
+}
+
+// Badwerk liegt in einer EIGENEN GA4-Property. Ist das Dienstkonto dort noch nicht
+// als Betrachter eingetragen, antwortet Google mit 403 - dann sagt die Seite das,
+// statt stillschweigend eine leere Marke zu zeigen.
+async function fetchBadwerk(token) {
+  try {
+    const [ereignisse, nutzer] = await Promise.all([
+      ga4AlleEreignisse(token, daysAgo(28), daysAgo(1), GA4_PROPERTY_BADWERK),
+      ga4RunReport(token, {
+        dateRanges: [{ startDate: iso(daysAgo(28)), endDate: iso(daysAgo(1)) }],
+        metrics: [{ name: 'totalUsers' }, { name: 'sessions' }],
+      }, GA4_PROPERTY_BADWERK),
+    ]);
+    const mv = (nutzer.rows && nutzer.rows[0]) ? nutzer.rows[0].metricValues : [];
+    return {
+      status: 'live',
+      property: GA4_PROPERTY_BADWERK,
+      nutzer28: num(mv[0] && mv[0].value),
+      sitzungen28: num(mv[1] && mv[1].value),
+      ereignisse,
+    };
+  } catch (e) {
+    return { status: 'pending', ereignisse: [],
+      note: 'Die Badwerk-Zahlen fehlen noch: ' + e.message };
+  }
+}
+
 // Liest die Google-Tabelle "Meier Ads Daten", die das Google-Ads-Skript taeglich befuellt.
 const ADS_SHEET_ID = '1H9QwjIKgG89hQIoS05RTU70v-tFHoJ2sV1lUaaBdxiU';
 async function fetchAds(token) {
   try {
     const res = await fetch(
-      `https://sheets.googleapis.com/v4/spreadsheets/${ADS_SHEET_ID}/values/A1:H60?valueRenderOption=UNFORMATTED_VALUE`,
+      `https://sheets.googleapis.com/v4/spreadsheets/${ADS_SHEET_ID}/values/A1:I60?valueRenderOption=UNFORMATTED_VALUE`,
       { headers: { Authorization: 'Bearer ' + token } }
     );
     const j = await res.json();
@@ -111,6 +165,9 @@ async function fetchAds(token) {
         name: String(r[0]),
         clicks28: num(r[1]), impr28: num(r[2]), cost28: num(r[3]), conv28: num(r[4]),
         clicks7: num(r[5]), cost7: num(r[6]), conv7: num(r[7]),
+        // Spalte I kam spaeter dazu. Aelteren Zeilen fehlt sie - dann lieber nichts
+        // behaupten als faelschlich "Aktiv" anzeigen.
+        kampagnenstatus: r[8] ? String(r[8]) : '',
       });
     }
     const sum = (k) => camps.reduce((s, c) => s + (c[k] || 0), 0);
@@ -123,6 +180,36 @@ async function fetchAds(token) {
     };
   } catch (e) {
     return { status: 'pending', note: 'Ads-Daten konnten nicht gelesen werden: ' + e.message };
+  }
+}
+
+// Monatssummen je Kampagne seit Jahresbeginn (Blatt "Monate" derselben Tabelle).
+// Grundlage des Budget-Tabs. Fehlt das Blatt, liefert die API 400 -> leere Liste,
+// und das Dashboard sagt sauber, dass das Ads-Skript noch nachgezogen werden muss.
+async function fetchAdsMonate(token) {
+  try {
+    const res = await fetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${ADS_SHEET_ID}/values/Monate!A1:F400?valueRenderOption=UNFORMATTED_VALUE`,
+      { headers: { Authorization: 'Bearer ' + token } }
+    );
+    const j = await res.json();
+    if (j.error || !j.values) {
+      return { status: 'pending', zeilen: [], note: 'Das Ads-Skript schreibt das Blatt "Monate" noch nicht.' };
+    }
+    const vals = j.values;
+    const zeilen = [];
+    for (let i = 3; i < vals.length; i++) {
+      const r = vals[i];
+      if (!r || !r[0] || !r[1]) continue;
+      zeilen.push({
+        name: String(r[0]), monat: String(r[1]),
+        klicks: num(r[2]), impr: num(r[3]), kosten: num(r[4]), conv: num(r[5]),
+      });
+    }
+    return { status: zeilen.length ? 'live' : 'pending', zeilen,
+             note: zeilen.length ? '' : 'Blatt "Monate" ist noch leer.' };
+  } catch (e) {
+    return { status: 'pending', zeilen: [], note: 'Monatsdaten nicht lesbar: ' + e.message };
   }
 }
 
@@ -169,6 +256,32 @@ async function metaInsights(token, preset) {
     linkClicks: metaAction(r.actions, 'link_click'),
     pageViews: metaAction(r.actions, 'landing_page_view'),
   }));
+}
+
+// Meta-Ausgaben je Kampagne und Monat seit Jahresbeginn.
+// time_increment: 'monthly' liefert eine Zeile je Kampagne UND Monat.
+async function fetchMetaMonate(token, jahr) {
+  const heute = new Date();
+  const until = new Date(heute.getTime() - 86400000).toISOString().slice(0, 10);
+  const since = `${jahr}-01-01`;
+  if (until < since) return { status: 'live', zeilen: [] };
+  try {
+    const j = await metaGet(`${META_ACT}/insights`, {
+      level: 'campaign',
+      fields: 'campaign_name,spend',
+      time_range: JSON.stringify({ since, until }),
+      time_increment: 'monthly',
+      limit: '500',
+    }, token);
+    const zeilen = (j.data || []).map((r) => ({
+      name: r.campaign_name || '',
+      monat: String(r.date_start || '').slice(0, 7),
+      kosten: num(r.spend),
+    })).filter((z) => z.name && z.monat);
+    return { status: 'live', zeilen };
+  } catch (e) {
+    return { status: 'pending', zeilen: [], note: 'Meta-Monatswerte nicht abrufbar: ' + e.message };
+  }
 }
 
 async function fetchMeta() {
@@ -291,6 +404,24 @@ async function fetchMeta() {
   const ads = await fetchAds(token);
   const meta = await fetchMeta();
 
+  // Alle Ereignisse beider Marken - Grundlage fuer die Ergebnis-Uebersicht
+  const ereignisse28 = await ga4AlleEreignisse(token, daysAgo(28), daysAgo(1));
+  const ereignisse7 = await ga4AlleEreignisse(token, daysAgo(7), daysAgo(1));
+  const badwerk = await fetchBadwerk(token);
+
+  // --- Budget 2027: Plan gegen Ist -----------------------------------------
+  const planIst = ladePlan();
+  const planJahr = planIst ? planIst.jahr : new Date().getFullYear();
+  const adsMonate = await fetchAdsMonate(token);
+  const metaMonate = process.env.META_TOKEN
+    ? await fetchMetaMonate(process.env.META_TOKEN, planJahr)
+    : { status: 'pending', zeilen: [], note: 'Meta-Zugang fehlt.' };
+  const budget = baueBudget(adsMonate.zeilen, metaMonate.zeilen, new Date());
+  budget.quellen = {
+    ads: adsMonate.status, adsNote: adsMonate.note || '',
+    meta: metaMonate.status, metaNote: metaMonate.note || '',
+  };
+
   const data = {
     generatedAt: new Date().toISOString(),
     dateInfo: {
@@ -312,8 +443,11 @@ async function fetchMeta() {
         page: r.keys[0], clicks: r.clicks, impressions: r.impressions,
       })),
     },
+    ereignisse: { last28: ereignisse28, last7: ereignisse7 },
+    badwerk,
     ads,
     meta,
+    budget,
   };
 
   fs.writeFileSync(path.join(__dirname, 'data.json'), JSON.stringify(data, null, 2));
@@ -325,5 +459,14 @@ async function fetchMeta() {
   console.log('Meta:', meta.status, meta.status === 'live'
     ? ('Anzeigengruppen=' + meta.adsets.length + ' Ausgaben30=' + meta.total30.spend.toFixed(2) + ' Seitenaufrufe30=' + meta.total30.pageViews + ' | heute: ' + meta.totalToday.spend.toFixed(2) + ' EUR / ' + meta.totalToday.pageViews + ' Seitenaufrufe')
     : (meta.note || ''));
+  console.log('Ereignisse 28T:', ereignisse28.length, 'Arten, davon Schluesselereignisse:',
+    ereignisse28.filter((e) => e.istSchluesselereignis).map((e) => e.name).join(', ') || 'keine');
+  console.log('Badwerk:', badwerk.status, badwerk.status === 'live'
+    ? ('Nutzer28=' + badwerk.nutzer28 + ' Ereignisarten=' + badwerk.ereignisse.length)
+    : (badwerk.note || ''));
+  console.log('Budget ' + budget.jahr + ':', 'Plan bis heute', budget.summen.planBisher.toFixed(2),
+    '| Ist', budget.summen.istBisher.toFixed(2), '| Rest', budget.summen.rest.toFixed(2),
+    '| Quellen Ads=' + budget.quellen.ads + ' Meta=' + budget.quellen.meta
+    + (budget.nichtZugeordnet.length ? ' | nicht zugeordnet: ' + budget.offenSumme.toFixed(2) + ' EUR' : ''));
   console.log('Ads:', ads.status, ads.status === 'live' ? ('Kampagnen=' + ads.campaigns.length + ' Klicks28=' + ads.total28.clicks + ' Kosten28=' + ads.total28.cost.toFixed(2)) : (ads.note || ''));
 })().catch((e) => { console.error('FEHLER:', e.message); process.exit(1); });

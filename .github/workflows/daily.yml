@@ -64,6 +64,14 @@ jobs:
           # Berechtigung ads_read). Fehlt es, bleibt der Meta-Abschnitt im Wartezustand
           # und der Build laeuft trotzdem durch.
           META_TOKEN: ${{ secrets.META_TOKEN }}
+          # Passwort fuer den Budget-Reiter. Die Budgetzahlen werden damit beim Bauen
+          # verschluesselt; auf der oeffentlichen Seite liegt nur ein unlesbarer Block.
+          # FEHLT das Secret, werden GAR KEINE Budgetzahlen eingebettet - der Reiter
+          # sagt dann, dass er noch nicht eingerichtet ist. Das ist Absicht.
+          BUDGET_PASS: ${{ secrets.BUDGET_PASS }}
+          # Der Werbeplan selbst (Inhalt von budget-2027.json als ein JSON-String).
+          # Er liegt bewusst NICHT im Repository, weil das oeffentlich ist.
+          BUDGET_PLAN: ${{ secrets.BUDGET_PLAN }}
         run: |
           node fetch-all.js
           node generate.js

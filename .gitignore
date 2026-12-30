@@ -5,3 +5,15 @@ dashboard.html
 _site/
 node_modules/
 *.log
+
+# Lokale Auswerte-Schnipsel aus Wochenchecks (gehoeren nicht ins Repo)
+_dims.js
+_quelle.js
+_verlauf.js
+_wc4.js
+_wc4b.js
+redirects-import.txt
+
+# Der Werbeplan enthaelt Geschaeftszahlen. In der Cloud kommt er aus dem
+# GitHub-Secret BUDGET_PLAN, hier liegt er nur lokal.
+budget-2027.json
