@@ -78,6 +78,11 @@ jobs:
           # Seite wird trotzdem gebaut. Die Adresse landet nur im
           # verschluesselten Teil der Seite.
           PRINT_URL: ${{ secrets.PRINT_URL }}
+          # Der Zufallsschluessel, mit dem sich die Seite bei der
+          # Annahmestelle ausweist. Derselbe Wert steht dort in den
+          # Skripteigenschaften unter STAX_SCHLUESSEL. Fehlt er, kann die
+          # Seite nichts eintragen - gebaut wird sie trotzdem.
+          PRINT_TOKEN: ${{ secrets.PRINT_TOKEN }}
         run: |
           node fetch-all.js
           node generate.js

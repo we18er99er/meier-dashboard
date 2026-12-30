@@ -1301,7 +1301,7 @@ let html = `<meta charset="utf-8">
 </div>
 </nav>
 <script>window.STAX=${JSON.stringify({ budgetKlar: d.budget || null, print: d.budget && d.budget.print ? d.budget.print : (d.print || null) })};</script>
-<script>window.STAX_PRINT=${JSON.stringify({ adresse: process.env.PRINT_URL || '' })};</script>
+<script>window.STAX_PRINT=${JSON.stringify({ adresse: process.env.PRINT_URL || '', schluessel: process.env.PRINT_TOKEN || '' })};</script>
 <script>${fs.readFileSync(path.join(__dirname, 'stax-print.js'), 'utf8')}</script>
 <script>${appCode}</script>
 <script>${optikCode}</script>

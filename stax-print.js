@@ -2,11 +2,13 @@
  * ============================================
  * Laeuft im Budget-Reiter, hinter der PIN.
  *
- * Geschuetzt ist das Eintragen durch dieselbe PIN, die schon die Seite
- * oeffnet - so entschieden, weil es hier um die eigene Werbestatistik geht
- * und der Nutzer nichts zusaetzlich einrichten oder sich merken soll.
- * Die Annahmestelle prueft die PIN noch einmal, bevor sie schreibt: dass
- * die Seite offen ist, reicht ihr nicht.
+ * Geschuetzt ist das Eintragen durch einen langen Zufallsschluessel. Der
+ * Nutzer merkt davon nichts und muss sich nichts zusaetzlich merken: der
+ * Schluessel liegt im verschluesselten Teil dieser Seite und kommt nur mit
+ * heraus, wenn die PIN beim Oeffnen gestimmt hat. Die Annahmestelle prueft
+ * ihn noch einmal, bevor sie schreibt: dass die Seite offen ist, reicht
+ * ihr nicht. Nicht die PIN selbst, weil die vierstellig ist - der
+ * Schluessel laesst sich nicht durchprobieren.
  *
  * Eingetragene Zeilen erscheinen sofort - das Dashboard baut erst am
  * naechsten Morgen neu. Bis dahin liegen sie zusaetzlich hier im Browser
@@ -21,10 +23,11 @@
 
   /* ---------- oertlicher Speicher ---------- */
 
-  /* Die PIN liegt im Arbeitsspeicher der Seite, seit sie geoeffnet wurde. */
-  function pin() {
-    try { return (typeof window.STAX_PIN === 'function' && window.STAX_PIN()) || ''; }
-    catch (e) { return ''; }
+  /* Der Schluessel kommt mit dem entschluesselten Inhalt der Seite: er
+   * steht in STAX_PRINT, und STAX_PRINT entsteht erst, wenn die PIN beim
+   * Oeffnen gestimmt hat. */
+  function schluessel() {
+    return (window.STAX_PRINT && window.STAX_PRINT.schluessel) || '';
   }
   function frischHolen() {
     try { return JSON.parse(localStorage.getItem(FRISCH_SCHLUESSEL) || '[]'); }
@@ -69,7 +72,7 @@
       return Promise.resolve({ ok: false, grund: 'keine-adresse',
         text: 'Die Annahmestelle ist noch nicht eingerichtet.' });
     }
-    wunsch.pin = pin();
+    wunsch.schluessel = schluessel();
     /* text/plain vermeidet die Vorabfrage des Browsers - Apps Script
      * beantwortet sie nicht, und der Eintrag wuerde ohne Grund scheitern. */
     return fetch(adresse, {
@@ -300,12 +303,15 @@
         if (!a || !a.ok) {
           /* Die Eingabe bleibt stehen - sonst muesste der Nutzer alles
            * noch einmal tippen, nur weil das Netz gestockt hat. */
-          if (a && a.grund === 'pin') {
+          if (a && a.grund === 'schluessel') {
             /* Die Seite ist offen, die Annahmestelle sagt trotzdem nein.
-             * Das heisst: dort ist eine andere PIN hinterlegt als die, mit
-             * der diese Seite gebaut wurde. */
-            melde('Die Annahmestelle kennt diese PIN nicht. Vermutlich ist im '
-                + 'Google-Skript eine andere hinterlegt.', 'schlecht');
+             * Das heisst: im Google-Skript steht ein anderer Schluessel als
+             * der, mit dem diese Seite gebaut wurde. Nicht die Schuld des
+             * Nutzers und mit Tippen nicht zu beheben - also sagen, wo es
+             * klemmt, statt ihn raten zu lassen. */
+            melde('Die Annahmestelle weist das Dashboard ab: im Google-Skript '
+                + 'steht ein anderer Schluessel. Das muss einmal eingerichtet '
+                + 'werden, bevor das Eintragen geht.', 'schlecht');
             return;
           }
           melde((a && a.text) || 'Das Speichern hat nicht geklappt. Die Eingabe steht noch.',

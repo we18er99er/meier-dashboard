@@ -32,9 +32,6 @@
     return a;
   }
 
-  var GEOEFFNET_MIT = null;
-  window.STAX_PIN = function () { return GEOEFFNET_MIT; };
-
   async function entsperre(pin) {
     var enc = new TextEncoder();
     var basis = await crypto.subtle.importKey('raw', enc.encode(pin), 'PBKDF2', false, ['deriveKey']);
@@ -66,11 +63,6 @@
 
   function oeffne(daten, pin, merken) {
     if (merken) { try { sessionStorage.setItem('stax-pin', pin); } catch (e) {} }
-    /* Das Eintragen von Print-Rechnungen braucht dieselbe PIN noch einmal:
-     * die Annahmestelle prueft sie, bevor sie in die Tabelle schreibt. Sie
-     * bleibt im Arbeitsspeicher dieser Seite und wird nur an die eine
-     * eingebaute Adresse geschickt, nie irgendwo abgelegt. */
-    GEOEFFNET_MIT = pin;
     SEITE.hidden = true;
     document.body.classList.add('offen');
     einsetzen(daten.inhalt);
