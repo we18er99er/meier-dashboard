@@ -26,7 +26,80 @@ function trendBadge(cur, prev, higherIsBetter = true) {
 
 function light(state) { return `<span class="dot dot-${state}" aria-hidden="true"></span>`; }
 
+/* ---------------------------------------------------------------------------
+ * Kennzahl-Karte im neuen Zuschnitt (Vorbild: die Screenshots vom 30.12.2026).
+ * Aufbau von oben nach unten: Icon-Kachel + Trendpille in einer Zeile, dann
+ * das kleine Label, dann die grosse Zahl, dann die Erklaerung.
+ *
+ * Warum diese Reihenfolge: Das Auge faengt oben links beim Icon an, erfasst
+ * rechts sofort die Richtung (gruen hoch / rot runter) und landet dann auf der
+ * Zahl. Frueher stand das Label ueber der Zahl und der Trend darunter - da
+ * musste man zweimal springen.
+ * ------------------------------------------------------------------------ */
+const IKONEN = {
+  menschen: '<path d="M16 19v-1.5a3.5 3.5 0 0 0-3.5-3.5h-5A3.5 3.5 0 0 0 4 17.5V19"/><circle cx="10" cy="7.5" r="3.2"/><path d="M20 19v-1.4a3.4 3.4 0 0 0-2.6-3.3"/><path d="M15.2 4.6a3.2 3.2 0 0 1 0 5.9"/>',
+  anfrage:  '<path d="M20 11.5a7.5 7.5 0 0 1-10.8 6.7L4 19.5l1.4-4.9A7.5 7.5 0 1 1 20 11.5Z"/>',
+  lupe:     '<circle cx="10.5" cy="10.5" r="6"/><path d="m15.2 15.2 4.3 4.3"/>',
+  zeiger:   '<path d="m5.5 4 12.8 6.2-5.4 1.6-1.6 5.4Z"/><path d="m13.6 13.6 4.6 4.6"/>',
+  geld:     '<circle cx="12" cy="12" r="8"/><path d="M15 9.2a3.4 3.4 0 0 0-5.6 1.3M9.4 13.5A3.4 3.4 0 0 0 15 14.8M8 11h5M8 13h5"/>',
+  auge:     '<path d="M2.5 12S6 5.8 12 5.8 21.5 12 21.5 12 18 18.2 12 18.2 2.5 12 2.5 12Z"/><circle cx="12" cy="12" r="2.8"/>',
+  seite:    '<path d="M6 3.5h7.5L19 9v11.5H6Z"/><path d="M13.5 3.5V9H19"/><path d="M9 13h7M9 16.5h5"/>',
+  pfeil:    '<path d="M4 16.5 9.5 11l3.5 3.5L20 7"/><path d="M15 7h5v5"/>',
+  ziel:     '<circle cx="12" cy="12" r="8"/><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="1"/>',
+};
+const IKON_FARBEN = ['gold', 'gruen', 'tephrit', 'messing'];
+
+function ikon(name, farbe) {
+  const pfad = IKONEN[name] || IKONEN.ziel;
+  return `<span class="ikon ikon-${farbe}" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" `
+    + `stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">${pfad}</svg></span>`;
+}
+
+/* o = { name, farbe, label, wert, trend, unten, expl, ampel } */
+function kpi(o) {
+  const kopf = `<div class="kpi-kopf">${ikon(o.name, o.farbe || 'gold')}`
+    + (o.trend ? o.trend : '') + '</div>';
+  return `<div class="card kpi${o.ampel ? ' ampel-' + o.ampel : ''}">`
+    + kopf
+    + `<div class="label">${o.label}</div>`
+    + `<div class="big">${o.wert}</div>`
+    + (o.unten ? `<div class="row2">${o.unten}</div>` : '')
+    + (o.expl ? `<div class="expl">${o.expl}</div>` : '')
+    + '</div>';
+}
+
+/* Die eine herausgehobene Karte eines Bereichs: dunkler Grund, Zahl in Gold.
+ * Genau die CI-Regel "Gold als Zahl auf Anthrazit". */
+function kpiHaupt(o) {
+  return `<div class="card kpi haupt">`
+    + `<div class="kpi-kopf">${ikon(o.name, 'auf-dunkel')}${o.trend || ''}</div>`
+    + `<div class="label">${o.label}</div>`
+    + `<div class="big">${o.wert}</div>`
+    + (o.expl ? `<div class="expl">${o.expl}</div>` : '')
+    + '</div>';
+}
+
+
 const ga = d.ga4, sc = d.searchConsole;
+const GA4_BADWERK_ID = '519485320';
+const bw = d.badwerk && d.badwerk.status === 'live' ? d.badwerk : null;
+
+/* Die vierte Karte in "Auf einen Blick": Google-Suche. Die Search Console
+ * haengt an meier-shk.com; badwerk-breisgau.de hat eine eigene Property, die
+ * noch nicht angebunden ist. Darum steht bei Badwerk dort kein leerer Platz,
+ * sondern die Ansage, woran es liegt. */
+const suchKarte = kpi({
+  name: 'lupe', farbe: 'tephrit',
+  label: 'Google-Suche · Klicks (28 T.)', wert: nf(sc.last28.clicks),
+  trend: trendBadge(sc.last28.clicks, sc.prev28.clicks),
+  expl: 'Aus der unbezahlten Suche auf meier-shk.com. Vorperiode: ' + nf(sc.prev28.clicks) + '.',
+});
+const suchHinweisBadwerk = kpi({
+  name: 'lupe', farbe: 'messing',
+  label: 'Google-Suche · Klicks (28 T.)', wert: '—',
+  expl: 'Für badwerk-breisgau.de ist die Search Console noch nicht angebunden. '
+      + 'Die Zahl oben links kommt aus Analytics und steht schon.',
+});
 
 // --- Budget verschluesseln -------------------------------------------------
 // Ohne BUDGET_PASS wird NICHTS eingebettet. Das ist Absicht: lieber ein Reiter,
@@ -44,6 +117,7 @@ if (d.budget && budgetPass) {
   console.log('HINWEIS: BUDGET_PASS fehlt - Budgetzahlen werden NICHT eingebettet.');
 }
 const appCode = fs.readFileSync(path.join(__dirname, 'stax-app.js'), 'utf8');
+const optikCode = fs.readFileSync(path.join(__dirname, 'stax-optik.js'), 'utf8');
 
 // ---- KPI values ----
 const visYest = ga.yesterday.totalUsers;
@@ -78,19 +152,141 @@ const leadLabel = {
 };
 const leadOrder = ['thementag_anmeldung', 'bad_angebot_absenden', 'termin_bad_ausstellung', 'termin_heizung_infoabend', 'telefon_click', 'mail_click'];
 
-function channelRows() {
-  return ga.channels.map((c) => {
-    const w = Math.round((c.value / channelsTotal) * 100);
+
+/* ===========================================================================
+ * Website-Zahlen je Marke
+ * ---------------------------------------------------------------------------
+ * Meier und Badwerk liegen in zwei getrennten GA4-Properties. Der Reiter
+ * "Website & Suche" zeigt wahlweise die eine, die andere oder beide addiert.
+ *
+ * Warum alle drei Ansichten fertig im HTML stehen und nur umgeschaltet wird:
+ * Die Karten, Trendpfeile und Tabellen entstehen hier beim Bauen der Seite.
+ * Sie im Browser noch einmal nachzubauen hiesse, jede Formatierung doppelt zu
+ * pflegen - und beim naechsten Umbau wuerde genau eine der beiden vergessen.
+ * Drei fertige Bloecke kosten ein paar Kilobyte und koennen nicht auseinander
+ * laufen.
+ * ======================================================================== */
+
+// Zwei GA4-Datensaetze zu einem addieren. Summen werden summiert, Kanaele und
+// Seiten nach Schluessel zusammengelegt. Was sich nicht sinnvoll addieren
+// laesst, bleibt weg - lieber eine Zahl weniger als eine falsche.
+function addiereGa(a, b) {
+  const z = (x) => x || 0;
+  const paar = (x, y) => ({
+    totalUsers: z(x && x.totalUsers) + z(y && y.totalUsers),
+    sessions: z(x && x.sessions) + z(y && y.sessions),
+    screenPageViews: z(x && x.screenPageViews) + z(y && y.screenPageViews),
+  });
+  const zeitraum = (x, y) => ({
+    current: paar(x && x.current, y && y.current),
+    previous: paar(x && x.previous, y && y.previous),
+  });
+  const listeAddieren = (l1, l2) => {
+    const topf = {};
+    (l1 || []).concat(l2 || []).forEach((e) => { topf[e.key] = (topf[e.key] || 0) + e.value; });
+    return Object.keys(topf).map((k) => ({ key: k, value: topf[k] }))
+      .sort((p, q) => q.value - p.value);
+  };
+  const leadsAddieren = (l1, l2) => {
+    const topf = {};
+    [l1, l2].forEach((l) => {
+      Object.keys((l && l.byEvent) || {}).forEach((k) => { topf[k] = (topf[k] || 0) + l.byEvent[k]; });
+    });
+    return { total: z(l1 && l1.total) + z(l2 && l2.total), byEvent: topf };
+  };
+  return {
+    yesterday: paar(a.yesterday, b.yesterday),
+    dayBefore: paar(a.dayBefore, b.dayBefore),
+    week: zeitraum(a.week, b.week),
+    month: zeitraum(a.month, b.month),
+    channels: listeAddieren(a.channels, b.channels),
+    topPages: listeAddieren(a.topPages, b.topPages),
+    leads7: leadsAddieren(a.leads7, b.leads7),
+    leads28: leadsAddieren(a.leads28, b.leads28),
+  };
+}
+
+/* Ein kompletter Satz Website-Abschnitte fuer eine Datenquelle.
+ * suchzeile: die Google-Suche-Karte gibt es nur fuer Meier - Badwerk hat eine
+ * eigene Search-Console-Property, die noch nicht angebunden ist. */
+/* Badwerk ist nur dann umschaltbar, wenn die Zahlen wirklich da sind. Fehlen
+ * sie (das Dienstkonto braucht Leserechte in der Badwerk-Property), erscheint
+ * gar keine Leiste - und der Reiter sieht aus wie bisher, nur mit Hinweis. */
+function markenLeiste() {
+  if (!bw || !bw.ga4) {
+    // bw ist hier absichtlich null - die Begruendung steht trotzdem in
+    // d.badwerk, und genau die soll der Nutzer lesen.
+    const roh = d.badwerk || {};
+    const grund = String(roh.note || '').replace(/GA4-Fehler.*/s, '').trim();
+    return `<div class="note"><b>Badwerk ist noch nicht dabei.</b> ${grund}
+      Sobald <code>dashboard-reader@meier-marketing-dashboard.iam.gserviceaccount.com</code>
+      in der Badwerk-Property (${GA4_BADWERK_ID}) als <b>Betrachter</b> eingetragen ist,
+      erscheint hier eine Leiste zum Umschalten zwischen Meier, Badwerk und beiden zusammen.</div>`;
+  }
+  return `<div class="markenwahl" role="group" aria-label="Marke wählen">
+    <button class="mbtn gewaehlt" data-marke="meier" type="button">Meier</button>
+    <button class="mbtn" data-marke="badwerk" type="button">Badwerk</button>
+    <button class="mbtn" data-marke="beide" type="button">Beide zusammen</button>
+  </div>`;
+}
+
+function websiteBlock(q, suchzeile) {
+  const vis7 = q.week.current.totalUsers, vis7p = q.week.previous.totalUsers;
+  const visY = q.yesterday.totalUsers, visYp = q.dayBefore.totalUsers;
+  const l28 = q.leads28.total, l7 = q.leads7.total;
+
+  return `
+  <h2><span class="em"></span>Auf einen Blick</h2>
+  <div class="grid">
+    ${kpiHaupt({ name:'anfrage', label:'Anfragen · letzte 28 Tage', wert:nf(l28),
+      expl:'Angebote, Terminbuchungen &amp; Kontakt-Klicks zusammen. ' + nf(l7) + ' davon in den letzten 7 Tagen.' })}
+    ${kpi({ name:'menschen', farbe:'gold', label:'Besucher · letzte 7 Tage', wert:nf(vis7),
+      trend:trendBadge(vis7, vis7p),
+      expl:'Verschiedene Menschen auf der Website. Vorwoche: ' + nf(vis7p) + '.' })}
+    ${kpi({ name:'pfeil', farbe:'gruen', label:'Besucher · gestern', wert:nf(visY),
+      trend:trendBadge(visY, visYp),
+      expl:'Tagesaktuell. Vortag: ' + nf(visYp) + '.' })}
+    ${suchzeile}
+  </div>
+
+  <h2><span class="em"></span>Website-Besucher</h2>
+  <div class="periods">
+    <div class="per"><div class="t">Gestern</div><div class="v">${nf(visY)}</div><div class="row2">${trendBadge(visY, visYp)}</div></div>
+    <div class="per"><div class="t">Letzte 7 Tage</div><div class="v">${nf(vis7)}</div><div class="row2">${trendBadge(vis7, vis7p)}</div></div>
+    <div class="per"><div class="t">Letzte 28 Tage</div><div class="v">${nf(q.month.current.totalUsers)}</div><div class="row2">${trendBadge(q.month.current.totalUsers, q.month.previous.totalUsers)}</div></div>
+  </div>
+  <p class="sub" style="margin-top:10px">Der Pfeil vergleicht immer mit dem gleich langen Zeitraum davor. Ein Minus im Sommer ist oft saisonal (Urlaubszeit).</p>
+
+  <h2><span class="em"></span>Woher kommen die Besucher? <span class="muted" style="font-weight:400;font-size:.85rem">(letzte 28 Tage, nach Sitzungen)</span></h2>
+  <div class="card">
+    <table><thead><tr><th>Kanal</th><th class="num">Sitzungen</th><th>Anteil</th></tr></thead>
+    <tbody>${channelRows(q)}</tbody></table>
+  </div>
+  <div class="note"><b>Kurz erklärt:</b> „Direkt" = Leute, die deinen Namen kennen (Stammkunden, Lesezeichen). „Google-Suche (unbezahlt)" = kostenlose Treffer. „Google Ads (bezahlt)" = deine Anzeigen. Ein gesunder Mix aus allen dreien ist das Ziel.</div>
+
+  <h2><span class="em"></span>Anfragen &amp; Kontakt-Aktionen <span class="muted" style="font-weight:400;font-size:.85rem">(7 / 28 Tage)</span></h2>
+  <div class="card">
+    <table><thead><tr><th>Aktion</th><th class="num">7 Tage</th><th class="num">28 Tage</th></tr></thead>
+    <tbody>${leadRows(q)}</tbody></table>
+  </div>`;
+}
+
+function channelRows(q) {
+  const quelle = q || ga;
+  const gesamt = quelle.channels.reduce((a, c) => a + c.value, 0) || 1;
+  return quelle.channels.map((c) => {
+    const w = Math.round((c.value / gesamt) * 100);
     return `<tr><td>${channelLabel[c.key] || c.key}</td>
       <td class="num">${nf(c.value)}</td>
       <td class="barcell"><span class="bar" style="width:${w}%"></span><span class="barpct">${w} %</span></td></tr>`;
   }).join('');
 }
 
-function leadRows() {
+function leadRows(q) {
+  const quelle = q || ga;
   return leadOrder.map((ev) => {
-    const c = (ga.leads28.byEvent[ev] || 0);
-    const c7 = (ga.leads7.byEvent[ev] || 0);
+    const c = (quelle.leads28.byEvent[ev] || 0);
+    const c7 = (quelle.leads7.byEvent[ev] || 0);
     const zeroNote = (c === 0 && (ev === 'telefon_click' || ev === 'mail_click'))
       ? ' <span class="hint">— zählt erst nach Cookie-Zustimmung</span>' : '';
     return `<tr><td>${leadLabel[ev] || ev}${zeroNote}</td><td class="num">${nf(c7)}</td><td class="num">${nf(c)}</td></tr>`;
@@ -189,10 +385,14 @@ function renderAds() {
   }).join('');
   return `
   <div class="grid">
-    <div class="card kpi"><div class="label">Klicks · letzte 28 Tage</div><div class="big">${nf(t28.clicks)}</div><div class="row2"><span class="muted" style="font-size:.8rem">${nf(t7.clicks)} in den letzten 7 Tagen</span></div><div class="expl">Klicks auf deine Anzeigen.</div></div>
-    <div class="card kpi"><div class="label">Kosten · letzte 28 Tage</div><div class="big">${eur(t28.cost)}</div><div class="row2"><span class="muted" style="font-size:.8rem">${eur(t7.cost)} in den letzten 7 Tagen</span></div><div class="expl">Ausgaben für Anzeigen.</div></div>
-    <div class="card kpi"><div class="label">Ø Kosten pro Klick</div><div class="big">${eur(cpc)}</div><div class="expl">Was dich ein Klick im Schnitt kostet.</div></div>
-    <div class="card kpi"><div class="label">Anfragen über Ads</div><div class="big">${nf(t28.conv)}</div><div class="expl">${cpl ? ('Ø ' + eur(cpl) + ' pro Anfrage.') : 'In diesem Zeitraum keine gemessen.'}</div></div>
+    ${kpiHaupt({ name:'ziel', label:'Anfragen über Ads · 28 Tage', wert:nf(t28.conv),
+      expl: cpl ? ('Im Schnitt ' + eur(cpl) + ' pro Anfrage.') : 'In diesem Zeitraum keine gemessen.' })}
+    ${kpi({ name:'zeiger', farbe:'gold', label:'Klicks · letzte 28 Tage', wert:nf(t28.clicks),
+      expl:'Klicks auf deine Anzeigen. ' + nf(t7.clicks) + ' in den letzten 7 Tagen.' })}
+    ${kpi({ name:'geld', farbe:'tephrit', label:'Kosten · letzte 28 Tage', wert:eur(t28.cost),
+      expl:'Ausgaben für Anzeigen. ' + eur(t7.cost) + ' in den letzten 7 Tagen.' })}
+    ${kpi({ name:'pfeil', farbe:'messing', label:'Ø Kosten pro Klick', wert:eur(cpc),
+      expl:'Was dich ein Klick im Schnitt kostet.' })}
   </div>
   <h2 style="margin-top:22px"><span class="em"></span>Kampagnen im Detail <span class="muted" style="font-weight:400;font-size:.85rem">(letzte 28 Tage)</span></h2>
   <div class="card scroll">
@@ -231,10 +431,14 @@ function renderMeta() {
     : '';
   return `
   <div class="grid">
-    <div class="card kpi"><div class="label">Erreichte Menschen · 30 Tage</div><div class="big">${nf(t30.reach)}</div>${heute(nf(th.reach))}<div class="row2"><span class="muted" style="font-size:.8rem">${nf(t7.reach)} in den letzten 7 Tagen</span></div><div class="expl">Verschiedene Personen, die die Anzeige gesehen haben.</div></div>
-    <div class="card kpi"><div class="label">Seitenaufrufe · 30 Tage</div><div class="big">${nf(t30.pageViews)}</div>${heute(nf(th.pageViews))}<div class="row2"><span class="muted" style="font-size:.8rem">${nf(t7.pageViews)} in den letzten 7 Tagen</span></div><div class="expl">So oft wurde die verlinkte Seite wirklich geöffnet.</div></div>
-    <div class="card kpi"><div class="label">Kosten · 30 Tage</div><div class="big">${eur(t30.spend)}</div>${heute(eur(th.spend))}<div class="row2"><span class="muted" style="font-size:.8rem">${eur(t7.spend)} in den letzten 7 Tagen</span></div><div class="expl">Ausgaben bei Facebook und Instagram.</div></div>
-    <div class="card kpi"><div class="label">Ø Kosten pro Seitenaufruf</div><div class="big">${cpv ? eur(cpv) : '—'}</div><div class="expl">Was ein geöffneter Seitenaufruf im Schnitt kostet.</div></div>
+    ${kpiHaupt({ name:'seite', label:'Seitenaufrufe · 30 Tage', wert:nf(t30.pageViews),
+      expl:'So oft wurde die verlinkte Seite wirklich geöffnet. ' + nf(t7.pageViews) + ' in den letzten 7 Tagen.' })}
+    ${kpi({ name:'auge', farbe:'gold', label:'Erreichte Menschen · 30 Tage', wert:nf(t30.reach),
+      expl:'Verschiedene Personen, die die Anzeige gesehen haben. ' + nf(t7.reach) + ' in den letzten 7 Tagen.' })}
+    ${kpi({ name:'geld', farbe:'tephrit', label:'Kosten · 30 Tage', wert:eur(t30.spend),
+      expl:'Ausgaben bei Facebook und Instagram. ' + eur(t7.spend) + ' in den letzten 7 Tagen.' })}
+    ${kpi({ name:'pfeil', farbe:'messing', label:'Ø Kosten pro Seitenaufruf', wert:cpv ? eur(cpv) : '—',
+      expl:'Was ein geöffneter Seitenaufruf im Schnitt kostet.' })}
   </div>
   <h2 style="margin-top:22px"><span class="em"></span>Anzeigengruppen im Detail <span class="muted" style="font-weight:400;font-size:.85rem">(letzte 30 Tage)</span></h2>
   <div class="card scroll">
@@ -255,27 +459,57 @@ const html = `<meta charset="utf-8">
 <link rel="apple-touch-icon" href="stax-icon-vollflaechig.svg">
 <script>(function(){try{var t=localStorage.getItem('meier-theme')||'light';document.documentElement.setAttribute('data-theme',t);}catch(e){document.documentElement.setAttribute('data-theme','light');}})();</script>
 <title>Meier Marketing-Cockpit</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Newsreader:opsz,wght@6..72,500;6..72,600&family=Roboto:wght@400;500;700&display=swap">
 <style>
+  /* ===================== Meier-CI =====================
+     Kalkweiss #fbfaf7 - Sand #f4f1eb - Anthrazit #2b2620 - Gold #dcad61
+     Messing #8a6424 (Gold in lesbar) - Tephrit #3d4744 - Rebgruen #3b6e45
+     Wichtige CI-Regel: GOLD NIE ALS TEXT AUF HELL - dafuer ist Messing da.
+     Gold darf Flaeche, Linie und Zahl auf Dunkel sein. Das Petrol/Teal von
+     frueher gehoert zu Badwerk und ist hier bewusst raus. */
   :root{
-    --bg:#eef2f5; --card:#ffffff; --ink:#152230; --muted:#5b6b7a; --line:#dce4ea;
-    --primary:#0e7490; --primary-soft:#e0f2f7; --heat:#ea580c;
-    --green:#15803d; --amber:#b45309; --red:#b91c1c; --gut-soft:#dcfce7;
-    --green-bg:#dcfce7; --amber-bg:#fef3c7; --red-bg:#fee2e2;
-    --shadow:0 1px 2px rgba(16,32,48,.06),0 4px 16px rgba(16,32,48,.05);
+    --bg:#f2efe9; --card:#fbfaf7; --ink:#2b2620; --muted:#6f6659; --line:#e3ddd2;
+    --primary:#8a6424; --primary-soft:#f4f1eb; --heat:#b45309;
+    --gold:#dcad61; --sand:#f4f1eb; --tephrit:#3d4744; --rebgruen:#3b6e45;
+    --weinlaub:#a9c99a; --blatt:#e8f0e3;
+    --dunkel:#2b2620; --dunkel-ink:#fbfaf7;
+    --green:#3b6e45; --amber:#8a6424; --red:#a33434; --gut-soft:#e8f0e3;
+    --green-bg:#e8f0e3; --amber-bg:#f7eedd; --red-bg:#f6e4e2;
+    --shadow:0 1px 2px rgba(43,38,32,.05),0 6px 20px rgba(43,38,32,.06);
+    --shadow-hoch:0 3px 6px rgba(43,38,32,.07),0 16px 34px rgba(43,38,32,.11);
+    --line-stark:#d2c9ba; --ink-weich:#6f6659;
+    --primary-schatten:rgba(138,100,36,.22); --puls:rgba(59,110,69,.28);
+    --kopf-schein:rgba(220,173,97,.16);
   }
   @media (prefers-color-scheme:dark){:root:not([data-theme=light]){
-    --bg:#0e1620; --card:#182430; --ink:#e6edf3; --muted:#93a4b3; --line:#2a3a49;
-    --primary:#38bdf8; --primary-soft:#0c2733; --heat:#fb923c;
-    --green:#4ade80; --amber:#fbbf24; --red:#f87171; --gut-soft:#14321f;
-    --green-bg:#0f2e1c; --amber-bg:#332410; --red-bg:#361618;
+    --bg:#201c18; --card:#2b2620; --ink:#f2efe9; --muted:#a9a093; --line:#3d362e;
+    --primary:#dcad61; --primary-soft:#352e26; --heat:#e0a060;
+    --gold:#dcad61; --sand:#352e26; --tephrit:#3d4744; --rebgruen:#a9c99a;
+    --weinlaub:#a9c99a; --blatt:#263021;
+    --dunkel:#191612; --dunkel-ink:#fbfaf7;
+    --green:#a9c99a; --amber:#dcad61; --red:#e08b84; --gut-soft:#263021;
+    --green-bg:#263021; --amber-bg:#352e26; --red-bg:#38211f;
     --shadow:0 1px 2px rgba(0,0,0,.3),0 6px 20px rgba(0,0,0,.35);
+    --shadow-hoch:0 2px 6px rgba(0,0,0,.38),0 14px 34px rgba(0,0,0,.45);
+    --line-stark:#4d443a; --ink-weich:#a9a093;
+    --primary-schatten:rgba(220,173,97,.26); --puls:rgba(169,201,154,.28);
+    --kopf-schein:rgba(220,173,97,.10);
   }}
   :root[data-theme=dark]{
-    --bg:#0e1620; --card:#182430; --ink:#e6edf3; --muted:#93a4b3; --line:#2a3a49;
-    --primary:#38bdf8; --primary-soft:#0c2733; --heat:#fb923c;
-    --green:#4ade80; --amber:#fbbf24; --red:#f87171;
-    --green-bg:#0f2e1c; --amber-bg:#332410; --red-bg:#361618;
+    --bg:#201c18; --card:#2b2620; --ink:#f2efe9; --muted:#a9a093; --line:#3d362e;
+    --primary:#dcad61; --primary-soft:#352e26; --heat:#e0a060;
+    --gold:#dcad61; --sand:#352e26; --tephrit:#3d4744; --rebgruen:#a9c99a;
+    --weinlaub:#a9c99a; --blatt:#263021;
+    --dunkel:#191612; --dunkel-ink:#fbfaf7;
+    --green:#a9c99a; --amber:#dcad61; --red:#e08b84; --gut-soft:#263021;
+    --green-bg:#263021; --amber-bg:#352e26; --red-bg:#38211f;
     --shadow:0 1px 2px rgba(0,0,0,.3),0 6px 20px rgba(0,0,0,.35);
+    --shadow-hoch:0 2px 6px rgba(0,0,0,.38),0 14px 34px rgba(0,0,0,.45);
+    --line-stark:#4d443a; --ink-weich:#a9a093;
+    --primary-schatten:rgba(220,173,97,.26); --puls:rgba(169,201,154,.28);
+    --kopf-schein:rgba(220,173,97,.10);
   }
   *{box-sizing:border-box}
   body{margin:0;background:var(--bg);color:var(--ink);
@@ -438,6 +672,190 @@ const html = `<meta charset="utf-8">
   .aufklapp>summary::before{content:'▸ ';font-size:.8em}
   .aufklapp[open]>summary::before{content:'▾ '}
   .aufklapp>summary:hover{color:var(--ink);background:var(--primary-soft)}
+  /* ===================== Bewegung und Feinschliff =====================
+     Alles hier ist Zugabe: faellt es aus, bleibt die Seite vollstaendig
+     lesbar. Wer weniger Bewegung eingestellt hat, bekommt am Ende gar
+     keine - siehe den letzten Block. */
+
+  @keyframes staxRein{
+    from{opacity:0;transform:translateY(10px) scale(.994)}
+    to  {opacity:1;transform:none}
+  }
+  .card.rein,.per.rein{animation:staxRein .5s cubic-bezier(.22,.8,.3,1) backwards}
+
+  /* Karten heben leicht an, wenn die Maus darueber liegt - nur auf Geraeten
+     mit echtem Zeiger, auf dem Handy waere das Unfug. */
+  @media (hover:hover){
+    .card,.per{transition:transform .18s cubic-bezier(.22,.8,.3,1),
+                          box-shadow .18s,border-color .18s}
+    .card:hover,.per:hover{transform:translateY(-2px);
+      box-shadow:var(--shadow-hoch);border-color:var(--line-stark)}
+  }
+
+  /* Die grossen Zahlen bekommen etwas mehr Gewicht und eine ruhige Kante. */
+  .kpi .big{background:linear-gradient(180deg,var(--ink) 0%,var(--ink-weich) 140%);
+    -webkit-background-clip:text;background-clip:text;color:transparent;
+    padding-bottom:1px}
+
+  /* Der Strich vor den Ueberschriften wischt einmal hoch. */
+  @keyframes staxStrich{from{transform:scaleY(0)}to{transform:scaleY(1)}}
+  h2 .em{transform-origin:center;animation:staxStrich .45s cubic-bezier(.22,.8,.3,1) backwards}
+
+  /* Reiter: der aktive sitzt auf einem weichen Schatten statt auf Flaeche. */
+  .tabs .tab{transition:background .16s,color .16s,box-shadow .16s}
+  .tabs .tab[aria-selected=true]{box-shadow:0 2px 8px var(--primary-schatten)}
+
+  /* Balken laufen weich, wenn das Skript ihre Breite setzt. */
+  .jahrbar-fill,.bbar-ist{will-change:width}
+
+  /* Der Punkt an einer laufenden Kampagne pulst leise. */
+  @keyframes staxPuls{
+    0%,100%{box-shadow:0 0 0 0 var(--puls)}
+    50%    {box-shadow:0 0 0 5px transparent}
+  }
+  .dot.gruen,.chip.gut .dot{animation:staxPuls 2.4s ease-in-out infinite}
+
+  /* Zahlen beim Hochzaehlen nicht springen lassen. */
+  .kpi .big{font-variant-numeric:tabular-nums}
+
+  @media (prefers-reduced-motion:reduce){
+    .card.rein,.per.rein,h2 .em,.dot.gruen,.chip.gut .dot{animation:none}
+    .card:hover,.per:hover{transform:none}
+    *{transition-duration:.01ms !important}
+  }
+
+  /* --- Kopf: ein leiser Farbschein statt nackter Flaeche.
+     Liegt fest hinter allem, nimmt keine Klicks an und scrollt nicht mit. */
+  body::before{content:'';position:fixed;inset:0 0 auto 0;height:260px;
+    background:linear-gradient(180deg,var(--kopf-schein),transparent);
+    pointer-events:none;z-index:0}
+  .wrap{position:relative;z-index:1}
+  h1{background:linear-gradient(100deg,var(--ink) 30%,var(--primary) 130%);
+    -webkit-background-clip:text;background-clip:text;color:transparent}
+
+  /* --- Die Ampel an die Kante der Karte, nicht nur in den Punkt.
+     :has() koennen alle Browser, die hier infrage kommen; wo nicht,
+     bleibt die Karte schlicht - kein Schaden. */
+  .card.kpi:has(.dot-green){box-shadow:var(--shadow),inset 0 3px 0 var(--green)}
+  .card.kpi:has(.dot-amber){box-shadow:var(--shadow),inset 0 3px 0 var(--amber)}
+  .card.kpi:has(.dot-red){box-shadow:var(--shadow),inset 0 3px 0 var(--red)}
+  @media (hover:hover){
+    .card.kpi:has(.dot-green):hover{box-shadow:var(--shadow-hoch),inset 0 3px 0 var(--green)}
+    .card.kpi:has(.dot-amber):hover{box-shadow:var(--shadow-hoch),inset 0 3px 0 var(--amber)}
+    .card.kpi:has(.dot-red):hover{box-shadow:var(--shadow-hoch),inset 0 3px 0 var(--red)}
+  }
+
+  /* --- Umschalter zwischen den beiden Planfassungen ---------------------- */
+  .variantenwahl{display:flex;gap:10px;flex-wrap:wrap;margin:0 0 14px}
+  .vbtn{display:flex;align-items:center;gap:9px;flex:1 1 230px;
+    background:var(--card);border:1px solid var(--line);border-radius:12px;
+    padding:11px 14px;cursor:pointer;font-family:inherit;font-size:.92rem;
+    color:var(--muted);text-align:left;box-shadow:var(--shadow);
+    transition:border-color .16s,color .16s,box-shadow .16s,transform .16s}
+  .vbtn:hover{color:var(--ink);border-color:var(--primary)}
+  .vbtn:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+  .vbtn .vname{font-weight:600}
+  .vbtn .vsumme{margin-left:auto;font-weight:700;color:var(--ink);
+    font-variant-numeric:tabular-nums}
+  .vbtn.gewaehlt{color:var(--ink);border-color:var(--primary);
+    box-shadow:var(--shadow),inset 0 0 0 1px var(--primary)}
+  .vbtn .chip{margin-left:4px}
+  .vhinweis{margin:-6px 0 14px;font-size:.86rem;color:var(--amber)}
+  @media (max-width:560px){ .vbtn{flex:1 1 100%} }
+
+  /* ===================== Neuer Zuschnitt der Karten =====================
+     Vorbild sind die Screenshots vom 30.12.2026: viel Weissraum, grosse
+     Radien, farbige Icon-Kachel oben links, Trendpille oben rechts, Label
+     klein ueber der grossen Zahl - und EINE herausgehobene dunkle Karte je
+     Bereich. Umgesetzt in Meier-Farben statt im Teal der Vorlage. */
+
+  .card{border-radius:20px;padding:18px 19px}
+  .grid{gap:16px}
+
+  /* Kopfzeile der Kennzahl: Icon links, Trend rechts */
+  .kpi-kopf{display:flex;align-items:center;justify-content:space-between;
+    gap:10px;margin-bottom:14px;min-height:38px}
+  .ikon{width:38px;height:38px;border-radius:12px;display:inline-flex;
+    align-items:center;justify-content:center;flex:none}
+  .ikon svg{width:21px;height:21px;display:block}
+  .ikon-gold   {background:#f7edd9;color:#8a6424}
+  .ikon-gruen  {background:var(--blatt);color:var(--rebgruen)}
+  .ikon-tephrit{background:#e7eceb;color:var(--tephrit)}
+  .ikon-messing{background:var(--sand);color:var(--primary)}
+  .ikon-auf-dunkel{background:rgba(220,173,97,.18);color:var(--gold)}
+
+  .kpi .label{margin-bottom:5px;font-size:.76rem;letter-spacing:.03em}
+  .kpi .big{font-size:2.3rem;line-height:1.02;background:none;color:var(--ink);
+    -webkit-text-fill-color:currentColor}
+  .kpi .expl{margin-top:10px;font-size:.81rem;line-height:1.42}
+  .kpi .row2{margin-top:8px}
+
+  /* Die eine dunkle Karte: Zahl in Gold auf Anthrazit - CI-Regel */
+  .card.kpi.haupt{background:var(--dunkel);border-color:transparent;color:var(--dunkel-ink)}
+  .card.kpi.haupt .label{color:rgba(251,250,247,.72)}
+  .card.kpi.haupt .big{color:var(--gold);-webkit-text-fill-color:var(--gold);font-size:2.6rem}
+  .card.kpi.haupt .expl{color:rgba(251,250,247,.66)}
+  .card.kpi.haupt .tr{background:rgba(251,250,247,.14);color:var(--dunkel-ink)}
+  .card.kpi.haupt .tr-up{background:rgba(169,201,154,.2);color:var(--weinlaub)}
+
+  /* Trendpille: rund, farbig hinterlegt, wie in der Vorlage */
+  .tr{border-radius:999px;padding:5px 11px;font-size:.78rem;font-weight:600;
+    display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+  .tr-up{background:var(--green-bg);color:var(--green)}
+  .tr-down{background:var(--red-bg);color:var(--red)}
+  .tr-flat{background:var(--sand);color:var(--muted)}
+
+  /* Die Ampel wandert an die obere Kante - der Punkt im Label entfaellt */
+  .card.kpi.ampel-green{box-shadow:var(--shadow),inset 0 3px 0 var(--green)}
+  .card.kpi.ampel-amber{box-shadow:var(--shadow),inset 0 3px 0 var(--amber)}
+  .card.kpi.ampel-red{box-shadow:var(--shadow),inset 0 3px 0 var(--red)}
+
+  /* Balken bekommen eine helle Spur dahinter, wie im Diagramm der Vorlage */
+  .bar{border-radius:999px;height:10px}
+
+  /* Zwei Karten nebeneinander auch auf dem Handy - so steht es in der Vorlage */
+  @media (max-width:560px){
+    .grid{grid-template-columns:1fr 1fr;gap:11px}
+    .grid .card.kpi.haupt{grid-column:1 / -1}
+    .card{padding:14px 14px;border-radius:17px}
+    .kpi .big{font-size:1.65rem}
+    .card.kpi.haupt .big{font-size:2.1rem}
+    .kpi-kopf{margin-bottom:10px;min-height:34px}
+    .ikon{width:34px;height:34px;border-radius:11px}
+    .kpi .expl{font-size:.76rem}
+  }
+
+  /* Schriften der Meier-CI: Newsreader fuer Ueberschriften, Roboto fuer Text */
+  h1,h2,h3{font-family:Newsreader,Georgia,"Times New Roman",serif;font-weight:600}
+  h1{font-size:1.75rem;letter-spacing:-.01em}
+  body{font-family:Roboto,system-ui,-apple-system,"Segoe UI",sans-serif}
+  .kpi .big,.vbtn .vsumme{font-family:Roboto,system-ui,sans-serif;font-weight:700}
+
+  /* Aktiver Reiter in Anthrazit statt Messing: In der CI ist Anthrazit die
+     Farbe des Hauptknopfs, Messing nur fuer Text auf Hell. */
+  .tabs .tab[aria-selected=true]{background:var(--dunkel);color:var(--dunkel-ink);
+    box-shadow:0 2px 10px rgba(43,38,32,.22)}
+  .tabs .tab:hover{background:var(--sand);color:var(--ink)}
+  .tabs{background:var(--card);border-radius:14px;padding:5px}
+  .tabs .tab{border-radius:10px;padding:10px 17px;font-weight:500}
+  /* Der Strich vor den Ueberschriften in Gold - die CI-Linie */
+  h2 .em{background:var(--gold);width:4px;height:19px;border-radius:2px}
+  /* Gewaehlte Planfassung ebenfalls in Anthrazit markieren */
+  .vbtn.gewaehlt{border-color:var(--dunkel);box-shadow:var(--shadow),inset 0 0 0 1.5px var(--dunkel)}
+  .vbtn:hover{border-color:var(--primary)}
+
+  /* Markenwahl im Reiter "Website & Suche" */
+  .markenwahl{display:flex;gap:7px;flex-wrap:wrap;margin:0 0 18px;background:var(--card);
+    border:1px solid var(--line);border-radius:14px;padding:5px;width:fit-content;
+    box-shadow:var(--shadow)}
+  .mbtn{border:0;background:none;color:var(--muted);font:inherit;font-size:.88rem;font-weight:500;
+    padding:9px 16px;border-radius:10px;cursor:pointer;transition:background .15s,color .15s}
+  .mbtn:hover{background:var(--sand);color:var(--ink)}
+  .mbtn.gewaehlt{background:var(--dunkel);color:var(--dunkel-ink);
+    box-shadow:0 2px 10px rgba(43,38,32,.22)}
+  .mbtn:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+  @media (max-width:560px){ .markenwahl{width:auto} .mbtn{flex:1;padding:9px 10px;font-size:.82rem} }
+
 </style>
 
 <div class="wrap">
@@ -455,9 +873,9 @@ const html = `<meta charset="utf-8">
   </div>
 
   <nav class="tabs" role="tablist" aria-label="Bereiche">
+    <button class="tab" role="tab" data-pane="p-kampagnen" aria-selected="true">Kampagnen</button>
+    <button class="tab" role="tab" data-pane="p-website" aria-selected="false">Website &amp; Suche</button>
     <button class="tab" role="tab" data-pane="p-budget" aria-selected="false">Budget</button>
-    <button class="tab" role="tab" data-pane="p-kampagnen" aria-selected="false">Kampagnen</button>
-    <button class="tab" role="tab" data-pane="p-website" aria-selected="true">Website &amp; Suche</button>
   </nav>
 
   <section class="pane" id="p-budget" role="tabpanel" hidden>
@@ -476,62 +894,28 @@ const html = `<meta charset="utf-8">
   </section>
 
   <section class="pane" id="p-website" role="tabpanel">
-  <h2><span class="em"></span>Auf einen Blick</h2>
-  <div class="grid">
-    <div class="card kpi">
-      <div class="label">${light(kpiLightVisitors)} Besucher · letzte 7 Tage</div>
-      <div class="big">${nf(vis7)}</div>
-      <div class="row2">${trendBadge(vis7, vis7p)} <span class="muted" style="font-size:.8rem">ggü. Vorwoche (${nf(vis7p)})</span></div>
-      <div class="expl">Verschiedene Menschen, die deine Website besucht haben.</div>
-    </div>
-    <div class="card kpi">
-      <div class="label">${light('green')} Besucher · gestern</div>
-      <div class="big">${nf(visYest)}</div>
-      <div class="row2">${trendBadge(visYest, ga.dayBefore.totalUsers)} <span class="muted" style="font-size:.8rem">ggü. Vortag (${nf(ga.dayBefore.totalUsers)})</span></div>
-      <div class="expl">Tagesaktuelle Besucherzahl von gestern.</div>
-    </div>
-    <div class="card kpi">
-      <div class="label">${light(kpiLightLeads)} Anfragen · letzte 28 Tage</div>
-      <div class="big">${nf(leads28)}</div>
-      <div class="row2"><span class="muted" style="font-size:.8rem">${nf(ga.leads7.total)} in den letzten 7 Tagen</span></div>
-      <div class="expl">Angebote, Terminbuchungen & Kontakt-Klicks zusammen.</div>
-    </div>
-    <div class="card kpi">
-      <div class="label">${light(kpiLightClicks)} Google-Suche · Klicks (28 T.)</div>
-      <div class="big">${nf(scClicks)}</div>
-      <div class="row2">${trendBadge(scClicks, scClicksP)} <span class="muted" style="font-size:.8rem">ggü. Vorperiode (${nf(scClicksP)})</span></div>
-      <div class="expl">Klicks aus der unbezahlten Google-Suche auf deine Seite.</div>
-    </div>
+  ${markenLeiste()}
+  <div id="markenBloecke">
+    <div class="markenblock" data-marke="meier">${websiteBlock(ga, suchKarte)}</div>
+    ${bw && bw.ga4 ? `
+    <div class="markenblock" data-marke="badwerk" hidden>${websiteBlock(bw.ga4, suchHinweisBadwerk)}</div>
+    <div class="markenblock" data-marke="beide" hidden>${websiteBlock(addiereGa(ga, bw.ga4), suchKarte)}</div>` : ''}
   </div>
-
-  <h2><span class="em"></span>Website-Besucher</h2>
-  <div class="periods">
-    <div class="per"><div class="t">Gestern</div><div class="v">${nf(visYest)}</div><div class="row2">${trendBadge(visYest, ga.dayBefore.totalUsers)}</div></div>
-    <div class="per"><div class="t">Letzte 7 Tage</div><div class="v">${nf(vis7)}</div><div class="row2">${trendBadge(vis7, vis7p)}</div></div>
-    <div class="per"><div class="t">Letzte 28 Tage</div><div class="v">${nf(ga.month.current.totalUsers)}</div><div class="row2">${trendBadge(ga.month.current.totalUsers, ga.month.previous.totalUsers)}</div></div>
-  </div>
-  <p class="sub" style="margin-top:10px">Der Pfeil vergleicht immer mit dem gleich langen Zeitraum davor. Ein Minus im Sommer ist oft saisonal (Urlaubszeit).</p>
-
-  <h2><span class="em"></span>Woher kommen die Besucher? <span class="muted" style="font-weight:400;font-size:.85rem">(letzte 28 Tage, nach Sitzungen)</span></h2>
-  <div class="card">
-    <table><thead><tr><th>Kanal</th><th class="num">Sitzungen</th><th>Anteil</th></tr></thead>
-    <tbody>${channelRows()}</tbody></table>
-  </div>
-  <div class="note"><b>Kurz erklärt:</b> „Direkt" = Leute, die deinen Namen kennen (Stammkunden, Lesezeichen). „Google-Suche (unbezahlt)" = kostenlose Treffer. „Google Ads (bezahlt)" = deine Anzeigen. Ein gesunder Mix aus allen dreien ist das Ziel.</div>
-
-  <h2><span class="em"></span>Anfragen &amp; Kontakt-Aktionen <span class="muted" style="font-weight:400;font-size:.85rem">(7 / 28 Tage)</span></h2>
-  <div class="card">
-    <table><thead><tr><th>Aktion</th><th class="num">7 Tage</th><th class="num">28 Tage</th></tr></thead>
-    <tbody>${leadRows()}</tbody></table>
-  </div>
-  <div class="note">Das sind die messbaren „Türklinken-Bewegungen" auf der Website. <b>Anmeldung Thementage</b> zählt jede abgeschickte Anmeldung — welchen Vortrag jemand dabei wählt, wird getrennt erfasst und hier bewusst <i>nicht</i> mitgezählt, sonst würde dieselbe Anmeldung doppelt erscheinen.<br><b>Wichtig für Vergleiche:</b> Auf der Anmeldeseite (forms.meier-shk.info) lädt die Messung <b>seit 15.09.2026 erst nach Zustimmung</b> zum Cookie-Banner. Zahlen von dieser Seite davor und danach sind deshalb nicht direkt vergleichbar — ein Rückgang ist hier kein Einbruch, sondern das Schließen einer Lücke. Klicks auf Telefon/E-Mail hängen aus demselben Grund an der Zustimmung.</div>
 
   <h2><span class="em"></span>Google-Suche (Sichtbarkeit) <span class="muted" style="font-weight:400;font-size:.85rem">(${dateOnly(d.dateInfo.scRange28[0])}–${dateOnly(d.dateInfo.scRange28[1])})</span></h2>
   <div class="grid">
-    <div class="card kpi"><div class="label">Impressionen</div><div class="big">${nf(sc.last28.impressions)}</div><div class="row2">${trendBadge(sc.last28.impressions, sc.prev28.impressions)}</div><div class="expl">So oft wurdest du in Google angezeigt.</div></div>
-    <div class="card kpi"><div class="label">Klicks</div><div class="big">${nf(sc.last28.clicks)}</div><div class="row2">${trendBadge(sc.last28.clicks, sc.prev28.clicks)}</div><div class="expl">So oft wurde auf dich geklickt.</div></div>
-    <div class="card kpi"><div class="label">Klickrate (CTR)</div><div class="big">${pf1(sc.last28.ctr * 100)} %</div><div class="row2">${trendBadge(sc.last28.ctr, sc.prev28.ctr)}</div><div class="expl">Von 100 Anzeigen bei Google, wie viele klicken.</div></div>
-    <div class="card kpi"><div class="label">Ø Position</div><div class="big">${pf1(sc.last28.position)}</div><div class="row2">${trendBadge(sc.last28.position, sc.prev28.position, false)}</div><div class="expl">Deine Platzierung (1 = ganz oben). Kleiner ist besser.</div></div>
+    ${kpi({ name:'auge', farbe:'gold', label:'Impressionen', wert:nf(sc.last28.impressions),
+      trend:trendBadge(sc.last28.impressions, sc.prev28.impressions),
+      expl:'So oft wurdest du in Google angezeigt.' })}
+    ${kpi({ name:'zeiger', farbe:'gruen', label:'Klicks', wert:nf(sc.last28.clicks),
+      trend:trendBadge(sc.last28.clicks, sc.prev28.clicks),
+      expl:'So oft wurde auf dich geklickt.' })}
+    ${kpi({ name:'pfeil', farbe:'tephrit', label:'Klickrate (CTR)', wert:pf1(sc.last28.ctr * 100) + ' %',
+      trend:trendBadge(sc.last28.ctr, sc.prev28.ctr),
+      expl:'Von 100 Anzeigen bei Google, wie viele klicken.' })}
+    ${kpi({ name:'ziel', farbe:'messing', label:'Ø Position', wert:pf1(sc.last28.position),
+      trend:trendBadge(sc.last28.position, sc.prev28.position, false),
+      expl:'Deine Platzierung (1 = ganz oben). Kleiner ist besser.' })}
   </div>
 
   <h2 style="margin-top:22px"><span class="em"></span>Top-Suchbegriffe</h2>
@@ -564,6 +948,42 @@ const html = `<meta charset="utf-8">
 </div>
 <script>window.STAX=${JSON.stringify({ budgetTresor })};</script>
 <script>${appCode}</script>
+<script>${optikCode}</script>
+<script>
+/* Umschalten zwischen Meier, Badwerk und beiden zusammen.
+ * Es wird nichts nachgerechnet - alle drei Ansichten stehen fertig in der
+ * Seite, hier wird nur die passende eingeblendet. Die Zahlen zaehlen dabei
+ * jedes Mal neu hoch, damit der Wechsel sichtbar ist. */
+(function () {
+  var leiste = document.querySelector('.markenwahl');
+  if (!leiste) return;                        // nur Meier vorhanden
+  var bloecke = document.querySelectorAll('.markenblock');
+  leiste.addEventListener('click', function (ev) {
+    var knopf = ev.target.closest('.mbtn');
+    if (!knopf || knopf.classList.contains('gewaehlt')) return;
+    var wahl = knopf.dataset.marke;
+    leiste.querySelectorAll('.mbtn').forEach(function (b) {
+      b.classList.toggle('gewaehlt', b === knopf);
+    });
+    var sichtbar = null;
+    bloecke.forEach(function (bl) {
+      var an = bl.dataset.marke === wahl;
+      bl.hidden = !an;
+      if (an) sichtbar = bl;
+    });
+    if (sichtbar && window.staxOptik) window.staxOptik(sichtbar, true, false);
+    try { localStorage.setItem('stax-marke', wahl); } catch (e) {}
+  });
+  // Die zuletzt gewaehlte Marke beim naechsten Besuch wieder zeigen.
+  try {
+    var gemerkt = localStorage.getItem('stax-marke');
+    if (gemerkt && gemerkt !== 'meier') {
+      var k = leiste.querySelector('.mbtn[data-marke="' + gemerkt + '"]');
+      if (k) k.click();
+    }
+  } catch (e) {}
+})();
+</script>
 <script>
 (function(){
   var root=document.documentElement, btn=document.getElementById('themeBtn');
@@ -598,7 +1018,7 @@ const html = `<meta charset="utf-8">
   // Reihenfolge: Adresszeile schlaegt gemerkten Reiter schlaegt Standard.
   var ausLink = location.hash ? 'p-'+location.hash.slice(1) : null;
   var gemerkt = null; try{ gemerkt = localStorage.getItem('stax-tab'); }catch(e){}
-  if(!(ausLink && zeige(ausLink,false)) && !(gemerkt && zeige(gemerkt,false))) zeige('p-website',false);
+  if(!(ausLink && zeige(ausLink,false)) && !(gemerkt && zeige(gemerkt,false))) zeige('p-kampagnen',false);
   // Ein geteilter Link wie .../#budget wechselt den Reiter auch, wenn die Seite
   // schon offen ist - ein Hash-Wechsel laedt die Seite nicht neu.
   window.addEventListener('hashchange', function(){

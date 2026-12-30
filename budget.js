@@ -31,6 +31,29 @@ function ladePlan() {
   return JSON.parse(fs.readFileSync(datei, 'utf8'));
 }
 
+/* Die zweite, schlankere Fassung. Darf fehlen - dann gibt es im Dashboard
+ * eben nur eine Variante und keinen Umschalter. */
+function ladePlanB() {
+  if (process.env.BUDGET_PLAN_B) {
+    try { return JSON.parse(process.env.BUDGET_PLAN_B); }
+    catch (e) { throw new Error('BUDGET_PLAN_B ist kein gueltiges JSON: ' + e.message); }
+  }
+  const datei = path.join(__dirname, 'budget-2027-variante-b.json');
+  if (!fs.existsSync(datei)) return null;
+  return JSON.parse(fs.readFileSync(datei, 'utf8'));
+}
+
+/* Welche Fassung gilt? Daran rechnet das Dashboard den Verbrauch - die andere
+ * ist nur zum Vergleichen da. Umstellen ueber das Secret BUDGET_AKTIV. */
+function aktiveFassung() {
+  const v = String(process.env.BUDGET_AKTIV || 'A').trim().toUpperCase();
+  return v === 'B' ? 'B' : 'A';
+}
+
+function jahresSumme(plan) {
+  return plan.posten.reduce((s, p) => s + p.monate.reduce((a, b) => a + b, 0), 0);
+}
+
 // Kampagnenname -> Posten-ID (oder null)
 function ordneZu(name, kanal, posten) {
   const n = String(name || '').trim();
@@ -59,8 +82,26 @@ function monatsAnteil(heute) {
   return { anteil: Math.min(1, vorbei / tageImMonat), vorbei, tageImMonat };
 }
 
-function baueBudget(adsMonate, metaMonate, heute) {
-  const plan = ladePlan();
+function baueBudget(adsMonate, metaMonate, heute, planVorgabe) {
+  const plan = planVorgabe || ladePlan();
+  // gesamt_netto ist ein eigenes Feld im Plan und lief beim Umrechnen schon
+  // einmal aus dem Ruder (es stand auf 20.700, waehrend die Posten 15.000
+  // ergaben). Die Posten sind die Wahrheit - das Feld wird daran gerichtet.
+  // Im Plan stehen Jahressummen doppelt: einmal je Posten als p.jahr, einmal
+  // oben als gesamt_netto - und daneben die Monatswerte, aus denen sich beides
+  // ergibt. Beim Umrechnen der Aufteilung am 30.12.2026 blieben beide Felder
+  // stehen, waehrend die Monate stimmten; das Dashboard zeigte daraufhin
+  // 20.700 statt 15.000 Euro. Die MONATE sind die Wahrheit, alles andere wird
+  // hier daraus gerichtet - lieber bei jedem Lauf einmal nachrechnen, als sich
+  // auf ein Feld verlassen, das jemand zu aendern vergessen kann.
+  if (plan && plan.posten) {
+    plan.posten.forEach((p) => {
+      const ausMonaten = p.monate.reduce((a, b) => a + b, 0);
+      if (p.jahr !== ausMonaten) p.jahr = ausMonaten;
+    });
+    const ausPosten = plan.posten.reduce((s, p) => s + p.jahr, 0);
+    if (plan.gesamt_netto !== ausPosten) plan.gesamt_netto = ausPosten;
+  }
   if (!plan) return { fehlt: true, note: 'Der Werbeplan fehlt. In der Cloud kommt er aus dem Secret BUDGET_PLAN, lokal aus budget-2027.json.' };
   const jahr = plan.jahr;
   const istJahr = heute.getFullYear();
@@ -199,4 +240,52 @@ function baueBudget(adsMonate, metaMonate, heute) {
   };
 }
 
-module.exports = { baueBudget, ordneZu, ladePlan, MONATSNAMEN };
+/* Rechnet BEIDE Fassungen durch und sagt, welche gilt.
+ *
+ * Warum beide: Der Betrieb will im Dashboard zwischen dem vollen und dem
+ * schlanken Plan umschalten und sehen, wie der Verbrauch gegen den jeweils
+ * anderen stuende. Gerechnet wird mit denselben Ist-Kosten - nur der Plan,
+ * gegen den gehalten wird, ist ein anderer. */
+function baueAlleFassungen(adsMonate, metaMonate, heute, printMonate) {
+  const planA = ladePlan();
+  if (!planA) {
+    return { fehlt: true, note: 'Der Werbeplan fehlt. In der Cloud kommt er aus dem Secret BUDGET_PLAN, lokal aus budget-2027.json.' };
+  }
+  // Stand 30.12.2026: Es gibt wieder NUR EINEN Plan (15.000 EUR netto). Die
+  // Mechanik fuer zwei Fassungen bleibt stehen - sie kostet nichts, und die
+  // Umschaltleiste zeigt sich ohnehin erst ab der zweiten Fassung. Wer spaeter
+  // wieder vergleichen will, legt budget-2027-variante-b.json an (oder setzt
+  // das Secret BUDGET_PLAN_B), dann ist der Vergleich sofort wieder da.
+  const planB = ladePlanB();
+  // Print- und Medienrechnungen stehen im Tabellenblatt "Print", nicht im Plan.
+  // Sie kommen hier als Monatssummen an und landen bei beiden Fassungen als
+  // Ist-Kosten des Postens "print" - was im Plan von Hand eingetragen wurde,
+  // bleibt stehen, die Tabelle setzt sich darueber.
+  if (printMonate && Object.keys(printMonate).length) {
+    [planA, planB].forEach((pl) => {
+      if (!pl) return;
+      pl.ist_manuell = pl.ist_manuell || {};
+      pl.ist_manuell.print = Object.assign({}, pl.ist_manuell.print || {}, printMonate);
+    });
+  }
+  const fassungen = [{
+    id: 'A',
+    name: planB ? 'Variante 1' : 'Werbeplan 2027',
+    summe: jahresSumme(planA),
+    daten: baueBudget(adsMonate, metaMonate, heute, planA)
+  }];
+  if (planB) {
+    fassungen.push({
+      id: 'B',
+      name: 'Variante 2',
+      summe: jahresSumme(planB),
+      daten: baueBudget(adsMonate, metaMonate, heute, planB)
+    });
+  }
+  let aktiv = aktiveFassung();
+  if (!fassungen.some((f) => f.id === aktiv)) aktiv = 'A';
+  return { aktiv: aktiv, fassungen: fassungen };
+}
+
+module.exports = { baueBudget, baueAlleFassungen, ordneZu, ladePlan, ladePlanB,
+                   aktiveFassung, jahresSumme, MONATSNAMEN };

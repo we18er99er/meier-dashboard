@@ -3,7 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 const { getAccessToken, ga4RunReport, scQuery, iso, daysAgo, GA4_PROPERTY, GA4_PROPERTY_BADWERK } = require('./lib');
-const { baueBudget, ladePlan } = require('./budget');
+const { baueAlleFassungen, ladePlan } = require('./budget');
 
 const LEAD_EVENTS = [
   'telefon_click', 'mail_click', 'termin_bad_ausstellung',
@@ -16,14 +16,14 @@ const LEAD_EVENTS = [
 function num(v) { return v == null ? 0 : Number(v); }
 
 // GA4 report with two date ranges -> returns totals for [current, previous]
-async function ga4Totals(token, metrics, curFrom, curTo, prevFrom, prevTo) {
+async function ga4Totals(token, metrics, curFrom, curTo, prevFrom, prevTo, property) {
   const r = await ga4RunReport(token, {
     dateRanges: [
       { startDate: iso(curFrom), endDate: iso(curTo) },
       { startDate: iso(prevFrom), endDate: iso(prevTo) },
     ],
     metrics: metrics.map((name) => ({ name })),
-  });
+  }, property);
   const out = { current: {}, previous: {} };
   // rows carry a dateRange dimension implicitly via metricValues per range? No:
   // with multiple dateRanges and no dimensions, GA4 returns one row per range.
@@ -39,32 +39,32 @@ async function ga4Totals(token, metrics, curFrom, curTo, prevFrom, prevTo) {
   return out;
 }
 
-async function ga4Single(token, metrics, from, to) {
+async function ga4Single(token, metrics, from, to, property) {
   const r = await ga4RunReport(token, {
     dateRanges: [{ startDate: iso(from), endDate: iso(to) }],
     metrics: metrics.map((name) => ({ name })),
-  });
+  }, property);
   const out = {};
   if (r.rows && r.rows[0]) metrics.forEach((m, i) => { out[m] = num(r.rows[0].metricValues[i].value); });
   else metrics.forEach((m) => { out[m] = 0; });
   return out;
 }
 
-async function ga4Breakdown(token, dimension, metric, from, to, limit) {
+async function ga4Breakdown(token, dimension, metric, from, to, limit, property) {
   const r = await ga4RunReport(token, {
     dateRanges: [{ startDate: iso(from), endDate: iso(to) }],
     dimensions: [{ name: dimension }],
     metrics: [{ name: metric }],
     orderBys: [{ metric: { metricName: metric }, desc: true }],
     limit: limit || 10,
-  });
+  }, property);
   return (r.rows || []).map((row) => ({
     key: row.dimensionValues[0].value,
     value: num(row.metricValues[0].value),
   }));
 }
 
-async function ga4Leads(token, from, to) {
+async function ga4Leads(token, from, to, property) {
   const r = await ga4RunReport(token, {
     dateRanges: [{ startDate: iso(from), endDate: iso(to) }],
     dimensions: [{ name: 'eventName' }],
@@ -72,7 +72,7 @@ async function ga4Leads(token, from, to) {
     dimensionFilter: {
       filter: { fieldName: 'eventName', inListFilter: { values: LEAD_EVENTS } },
     },
-  });
+  }, property);
   const map = {};
   let total = 0;
   (r.rows || []).forEach((row) => {
@@ -114,21 +114,29 @@ async function ga4AlleEreignisse(token, from, to, property) {
 // als Betrachter eingetragen, antwortet Google mit 403 - dann sagt die Seite das,
 // statt stillschweigend eine leere Marke zu zeigen.
 async function fetchBadwerk(token) {
+  const M = ['totalUsers', 'sessions', 'screenPageViews'];
   try {
-    const [ereignisse, nutzer] = await Promise.all([
-      ga4AlleEreignisse(token, daysAgo(28), daysAgo(1), GA4_PROPERTY_BADWERK),
-      ga4RunReport(token, {
-        dateRanges: [{ startDate: iso(daysAgo(28)), endDate: iso(daysAgo(1)) }],
-        metrics: [{ name: 'totalUsers' }, { name: 'sessions' }],
-      }, GA4_PROPERTY_BADWERK),
-    ]);
-    const mv = (nutzer.rows && nutzer.rows[0]) ? nutzer.rows[0].metricValues : [];
+    // Dieselben Kennzahlen wie fuer Meier, damit der Reiter "Website & Suche"
+    // beide Marken nebeneinander - und auf Wunsch addiert - zeigen kann.
+    const [ereignisse, yesterday, dayBefore, w, m, channels, topPages, leads7, leads28] =
+      await Promise.all([
+        ga4AlleEreignisse(token, daysAgo(28), daysAgo(1), GA4_PROPERTY_BADWERK),
+        ga4Single(token, M, daysAgo(1), daysAgo(1), GA4_PROPERTY_BADWERK),
+        ga4Single(token, M, daysAgo(2), daysAgo(2), GA4_PROPERTY_BADWERK),
+        ga4Totals(token, M, daysAgo(7), daysAgo(1), daysAgo(14), daysAgo(8), GA4_PROPERTY_BADWERK),
+        ga4Totals(token, M, daysAgo(28), daysAgo(1), daysAgo(56), daysAgo(29), GA4_PROPERTY_BADWERK),
+        ga4Breakdown(token, 'sessionDefaultChannelGroup', 'sessions', daysAgo(28), daysAgo(1), 8, GA4_PROPERTY_BADWERK),
+        ga4Breakdown(token, 'pagePath', 'screenPageViews', daysAgo(28), daysAgo(1), 6, GA4_PROPERTY_BADWERK),
+        ga4Leads(token, daysAgo(7), daysAgo(1), GA4_PROPERTY_BADWERK),
+        ga4Leads(token, daysAgo(28), daysAgo(1), GA4_PROPERTY_BADWERK),
+      ]);
     return {
       status: 'live',
       property: GA4_PROPERTY_BADWERK,
-      nutzer28: num(mv[0] && mv[0].value),
-      sitzungen28: num(mv[1] && mv[1].value),
+      nutzer28: m.current.totalUsers,
+      sitzungen28: m.current.sessions,
       ereignisse,
+      ga4: { yesterday, dayBefore, week: w, month: m, channels, topPages, leads7, leads28 },
     };
   } catch (e) {
     return { status: 'pending', ereignisse: [],
@@ -213,6 +221,90 @@ async function fetchAdsMonate(token) {
   }
 }
 
+
+// Print- und Medienrechnungen (Blatt "Print" derselben Tabelle).
+// -----------------------------------------------------------------------------
+// Warum ueber die Tabelle und nicht als Eingabemaske im Dashboard: Das Dashboard
+// ist eine einzelne HTML-Datei auf GitHub Pages - sie kann nichts speichern.
+// Google Sheets kann der Nutzer dagegen vom Handy wie vom Rechner tippen, es
+// merkt sich wer was geaendert hat, und der Weg ueber dieses Blatt steht schon
+// fuer die Ads-Zahlen. Eine Zeile je Rechnung:
+//
+//   A Datum (01.03.2027 oder 2027-03-01)  B Medium  C Betrag netto  D Notiz
+//
+// Zeile 1 ist die Ueberschrift. Alles ab Zeile 2 wird gelesen. Der Betrag darf
+// "1.234,50" heissen - die deutsche Schreibweise wird umgerechnet.
+async function fetchPrint(token) {
+  const leer = { status: 'pending', zeilen: [], monate: {}, summe: 0, uebersprungen: [],
+                 note: 'Das Blatt "Print" gibt es noch nicht. Lege es in derselben '
+                     + 'Tabelle an: Datum | Medium | Betrag netto | Notiz.' };
+  try {
+    const res = await fetch(
+      `https://sheets.googleapis.com/v4/spreadsheets/${ADS_SHEET_ID}/values/Print!A1:D400`,
+      { headers: { Authorization: 'Bearer ' + token } }
+    );
+    const j = await res.json();
+    if (j.error || !j.values) return leer;
+
+    const zeilen = [], monate = {}, uebersprungen = [];
+    for (let i = 1; i < j.values.length; i++) {
+      const r = j.values[i];
+      if (!r || !r[0] || r[2] === undefined || r[2] === '') continue;
+      // Eine Zeile, die hier durchfaellt, waere ein stilles Loch im Budget.
+      // Darum wird sie gemeldet, statt einfach zu verschwinden.
+      const monat = alsMonat(String(r[0]));
+      if (!monat) { uebersprungen.push('Zeile ' + (i + 1) + ': Datum "' + String(r[0]).slice(0, 20) + '" nicht lesbar'); continue; }
+      const betrag = alsBetrag(r[2]);
+      if (!betrag) { uebersprungen.push('Zeile ' + (i + 1) + ': Betrag "' + String(r[2]).slice(0, 20) + '" nicht lesbar'); continue; }
+      zeilen.push({ datum: String(r[0]).trim(), monat,
+                    medium: String(r[1] || '').trim() || 'Ohne Angabe',
+                    betrag, notiz: String(r[3] || '').trim() });
+      monate[monat] = Math.round(((monate[monat] || 0) + betrag) * 100) / 100;
+    }
+    zeilen.sort((a, b) => (a.monat < b.monat ? -1 : a.monat > b.monat ? 1 : 0));
+    const summe = Math.round(zeilen.reduce((s, z) => s + z.betrag, 0) * 100) / 100;
+    return { status: zeilen.length ? 'live' : 'pending', zeilen, monate, summe, uebersprungen,
+             note: zeilen.length ? '' : 'Das Blatt "Print" ist noch leer.' };
+  } catch (e) {
+    return Object.assign({}, leer, { note: 'Print-Blatt nicht lesbar: ' + e.message });
+  }
+}
+
+// "01.03.2027", "1.3.2027", "2027-03-01" und das Serien-Datum aus Sheets
+// werden alle zu "2027-03". Was sich nicht deuten laesst, faellt raus - lieber
+// eine Zeile uebersehen als einen Betrag im falschen Monat.
+function alsMonat(roh) {
+  const t = String(roh).trim();
+  let m = t.match(/^(\d{4})-(\d{1,2})/);
+  if (m) return m[1] + '-' + String(m[2]).padStart(2, '0');
+  m = t.match(/^(\d{1,2})[.\/](\d{1,2})[.\/](\d{4})/);
+  if (m) return m[3] + '-' + String(m[2]).padStart(2, '0');
+  if (/^\d+$/.test(t)) {                       // Sheets-Serienzahl ab 30.12.1899
+    const d = new Date(Date.UTC(1899, 11, 30) + Number(t) * 86400000);
+    if (!isNaN(d)) return d.getUTCFullYear() + '-' + String(d.getUTCMonth() + 1).padStart(2, '0');
+  }
+  return null;
+}
+
+// "1.234,50 EUR" -> 1234.5 ; "1234.50" -> 1234.5 ; "1.200" -> 1200
+//
+// Der Punkt ist die Falle: In "1234.50" trennt er die Cent, in "1.200" die
+// Tausender. Ohne diese Unterscheidung wurde aus einer Rechnung ueber 1.200 EUR
+// ein Betrag von 1,20 EUR - gefunden beim Test am 30.12.2026. Die Regel:
+// Steht ein Komma im Text, ist es deutsch geschrieben und jeder Punkt trennt
+// Tausender. Ohne Komma zaehlen die Ziffern NACH dem letzten Punkt - genau
+// drei heisst Tausenderpunkt, eine oder zwei heissen Cent.
+function alsBetrag(roh) {
+  if (typeof roh === 'number') return Math.round(roh * 100) / 100;
+  let t = String(roh).replace(/[^\d.,-]/g, '');
+  if (t.indexOf(',') > -1) {
+    t = t.replace(/\./g, '').replace(',', '.');
+  } else if (/\.\d{3}(\.|$)/.test(t)) {
+    t = t.replace(/\./g, '');
+  }
+  const n = parseFloat(t);
+  return isFinite(n) ? Math.round(n * 100) / 100 : 0;
+}
 
 // --- Meta (Facebook/Instagram) Werbeanzeigen ---------------------------------
 // Liest die Kennzahlen ueber die Meta Marketing API. Das Zugriffstoken kommt
@@ -416,11 +508,20 @@ async function fetchMeta() {
   const metaMonate = process.env.META_TOKEN
     ? await fetchMetaMonate(process.env.META_TOKEN, planJahr)
     : { status: 'pending', zeilen: [], note: 'Meta-Zugang fehlt.' };
-  const budget = baueBudget(adsMonate.zeilen, metaMonate.zeilen, new Date());
-  budget.quellen = {
+  const print = await fetchPrint(token);
+  // Beide Planfassungen gegen dieselben Ist-Kosten rechnen.
+  const budget = baueAlleFassungen(adsMonate.zeilen, metaMonate.zeilen, new Date(), print.monate);
+  const quellen = {
     ads: adsMonate.status, adsNote: adsMonate.note || '',
     meta: metaMonate.status, metaNote: metaMonate.note || '',
+    print: print.status, printNote: print.note || '',
   };
+  budget.print = print;
+  budget.quellen = quellen;
+  if (budget.fassungen) budget.fassungen.forEach((f) => {
+    f.daten.quellen = quellen;
+    f.daten.print = print;
+  });
 
   const data = {
     generatedAt: new Date().toISOString(),
@@ -464,9 +565,23 @@ async function fetchMeta() {
   console.log('Badwerk:', badwerk.status, badwerk.status === 'live'
     ? ('Nutzer28=' + badwerk.nutzer28 + ' Ereignisarten=' + badwerk.ereignisse.length)
     : (badwerk.note || ''));
-  console.log('Budget ' + budget.jahr + ':', 'Plan bis heute', budget.summen.planBisher.toFixed(2),
-    '| Ist', budget.summen.istBisher.toFixed(2), '| Rest', budget.summen.rest.toFixed(2),
-    '| Quellen Ads=' + budget.quellen.ads + ' Meta=' + budget.quellen.meta
-    + (budget.nichtZugeordnet.length ? ' | nicht zugeordnet: ' + budget.offenSumme.toFixed(2) + ' EUR' : ''));
+  if (budget.fehlt) {
+    console.log('Budget:', budget.note);
+  } else {
+    budget.fassungen.forEach((f) => {
+      const d = f.daten;
+      console.log('Budget ' + f.name + ' (' + f.summe.toLocaleString('de-DE') + ' EUR)'
+        + (f.id === budget.aktiv ? ' [AKTIV]' : '') + ':',
+        'Plan bis heute', d.summen.planBisher.toFixed(2),
+        '| Ist', d.summen.istBisher.toFixed(2), '| Rest', d.summen.rest.toFixed(2)
+        + (d.nichtZugeordnet.length ? ' | nicht zugeordnet: ' + d.offenSumme.toFixed(2) + ' EUR' : ''));
+    });
+    console.log('Budget-Quellen: Ads=' + budget.quellen.ads + ' Meta=' + budget.quellen.meta
+      + ' Print=' + budget.quellen.print
+      + (print.zeilen.length ? ' (' + print.zeilen.length + ' Rechnungen, ' + print.summe.toFixed(2) + ' EUR)' : ''));
+    if (print.uebersprungen && print.uebersprungen.length) {
+      console.log('  Print UEBERSPRUNGEN: ' + print.uebersprungen.join(' | '));
+    }
+  }
   console.log('Ads:', ads.status, ads.status === 'live' ? ('Kampagnen=' + ads.campaigns.length + ' Klicks28=' + ads.total28.clicks + ' Kosten28=' + ads.total28.cost.toFixed(2)) : (ads.note || ''));
 })().catch((e) => { console.error('FEHLER:', e.message); process.exit(1); });

@@ -16,4 +16,14 @@ redirects-import.txt
 
 # Der Werbeplan enthaelt Geschaeftszahlen. In der Cloud kommt er aus dem
 # GitHub-Secret BUDGET_PLAN, hier liegt er nur lokal.
-budget-2027.json
+#
+# Mit Stern, nicht nur budget-2027.json: Am 30.12.2026 lagen zwei Sicherungen
+# (budget-2027.sicherung-*.json) bereits im Index - die exakte Regel griff bei
+# ihnen nicht, und das Repo ist oeffentlich. Alles, was so heisst, bleibt drausen.
+budget-2027*.json
+
+# Geschaeftszahlen und das Werkzeug, das sie verwendet. budget-pdf.js erzeugt
+# nur das Papier fuer den Betrieb - die GitHub-Action braucht es nicht, und am
+# 30.12.2026 stand der Nettoumsatz darin im Klartext. Beides bleibt lokal.
+betriebszahlen.json
+budget-pdf.js

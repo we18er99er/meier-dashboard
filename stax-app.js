@@ -4,8 +4,28 @@
 (function () {
   'use strict';
   var D = window.STAX || {};
-  var B = null;              // entschluesseltes Budgetpaket
+  var PAKET = null;          // entschluesseltes Paket: beide Planfassungen
+  var B = null;              // die Fassung, die gerade angezeigt wird
+  var gewaehlt = null;       // 'A' oder 'B' - was man gerade ansieht
   var filter = { monat: null, marken: { Meier: true, Badwerk: true } };
+
+  /* Welche Fassung GILT, steht im Paket (aktiv). Welche man gerade ANSIEHT,
+   * steht in gewaehlt. Das sind zwei Dinge: man kann die andere durchrechnen,
+   * ohne dass sie damit zur geltenden wird. */
+  function fassung(id) {
+    if (!PAKET || !PAKET.fassungen) return null;
+    for (var i = 0; i < PAKET.fassungen.length; i++) {
+      if (PAKET.fassungen[i].id === id) return PAKET.fassungen[i];
+    }
+    return PAKET.fassungen[0] || null;
+  }
+
+  function zeigeFassung(id) {
+    var f = fassung(id);
+    if (!f) return;
+    gewaehlt = f.id;
+    B = f.daten;
+  }
 
   // ---------- Formate ----------
   var nfEur0 = new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR', maximumFractionDigits: 0 });
@@ -56,10 +76,25 @@
       '</div>';
   }
 
+  /* Entschluesseltes Paket in den Zustand uebernehmen.
+   * Es gibt zwei Wege hierher: das Formular und das im Browser gemerkte
+   * Passwort. Frueher packte nur der erste Weg das Paket richtig aus, der
+   * zweite schrieb das Rohobjekt direkt nach B - dann stand der Budget-Reiter
+   * leer da, sobald man sich einmal angemeldet hatte. Darum machen beide Wege
+   * es jetzt an genau dieser Stelle. */
+  function uebernimm(roh) {
+    // Aeltere Staende enthielten nur EINE Fassung - die wird hier eingepackt,
+    // damit der Rest des Codes nur noch einen Fall kennt.
+    PAKET = roh && roh.fassungen ? roh
+      : { aktiv: 'A', fassungen: [{ id: 'A', name: 'Werbeplan', summe: roh.gesamt, daten: roh }] };
+    zeigeFassung(PAKET.aktiv);
+  }
+
   async function versuche(passwort, merken, ziel) {
     ziel.innerHTML = '<div class="card"><p class="muted" style="margin:0">Einen Moment …</p></div>';
     try {
-      B = await entsperre(passwort, D.budgetTresor);
+      var roh = await entsperre(passwort, D.budgetTresor);
+      uebernimm(roh);
       if (merken) { try { sessionStorage.setItem('stax-pass', passwort); } catch (e) {} }
       zeichneBudget();
     } catch (e) {
@@ -125,6 +160,26 @@
     if (plan <= 0) return ist > 0 ? 'amber' : 'green';
     var q = ist / plan;
     return q > 1.15 ? 'red' : (q > 1.02 ? 'amber' : 'green');
+  }
+
+  /* Die Umschaltleiste ueber dem Budget. Zeigt beide Fassungen mit ihrer
+   * Jahressumme; die geltende traegt den Vermerk "aktiv". */
+  function variantenLeiste() {
+    if (!PAKET || !PAKET.fassungen || PAKET.fassungen.length < 2) return '';
+    var knoepfe = PAKET.fassungen.map(function (f) {
+      var ist = f.id === gewaehlt;
+      return '<button type="button" class="vbtn' + (ist ? ' gewaehlt' : '') + '" data-var="' +
+        esc(f.id) + '"' + (ist ? ' aria-current="true"' : '') + '>' +
+        '<span class="vname">' + esc(f.name) + '</span>' +
+        '<span class="vsumme">' + e0(f.summe) + '</span>' +
+        (f.id === PAKET.aktiv ? '<span class="chip gut">aktiv</span>' : '') +
+        '</button>';
+    }).join('');
+    var andersHinweis = gewaehlt === PAKET.aktiv ? ''
+      : '<p class="vhinweis">Du siehst gerade die Fassung, die <b>nicht</b> gilt. ' +
+        'Gerechnet wird im Betrieb gegen ' + esc(fassung(PAKET.aktiv).name) + '.</p>';
+    return '<div class="variantenwahl" role="group" aria-label="Planfassung">' +
+      knoepfe + '</div>' + andersHinweis;
   }
 
   function filterLeiste() {
@@ -211,6 +266,8 @@
     return { text: 'Die Ausgaben liegen <b>im Plan</b>: vorgesehen waren ' + zeit + ' ' + e0(g.planBisher) + ', ausgegeben sind ' + e2(g.ist) + '.', kl: 'green' };
   }
 
+  var schonGezeichnet = false;
+
   function zeichneBudget() {
     var ziel = el('budgetInhalt');
     if (!ziel) return;
@@ -267,6 +324,7 @@
     }
 
     ziel.innerHTML =
+      variantenLeiste() +
       filterLeiste() +
       '<div class="card budget-head"><div class="bh-top">' +
       '<div><div class="label">' + titelZeit + '</div><div class="big">' + e0(g.plan) + '</div>' +
@@ -281,12 +339,86 @@
       '<div class="card">' + monatsTabelle(g) +
       '<div class="note">Heller Balken: Plan. Farbiger: tatsächlich ausgegeben. Ein Klick auf eine Zeile filtert auf den Monat.</div></div>' +
       '<h2 style="margin-top:22px"><span class="em"></span>Wohin das Geld geht</h2>' + postenTabellen(g) +
-      '<div class="note">Grundlage ist der Monatsplan aus dem Werbeplan 2027. Google und Meta zählt das Dashboard automatisch; Print trägt niemand automatisch ein.</div>';
+      '<div class="note">Grundlage ist der Monatsplan aus dem Werbeplan 2027. Google und Meta zählt das Dashboard automatisch, Print kommt aus dem Tabellenblatt darunter.</div>' +
+      printTabelle();
 
     bindeFilter();
+    // Der Budget-Reiter entsteht erst hier im Browser, lange nach dem Laden -
+    // die Optik muss also eigens angestossen werden. Beim ERSTEN Mal zaehlen
+    // die Zahlen hoch, bei jedem Filterklick danach stehen sie sofort da.
+    if (window.staxOptik) window.staxOptik(ziel, true, schonGezeichnet);
+    schonGezeichnet = true;
+  }
+
+  /* Print- und Medienrechnungen, so wie sie im Tabellenblatt "Print" stehen.
+   * Hier wird nichts gerechnet, was nicht auch im Posten "Zeitung & Print"
+   * steckt - die Tabelle zeigt nur, WORAUS die Summe dort besteht. Wer eine
+   * Rechnung vermisst, sieht hier sofort, ob sie im Blatt fehlt. */
+  function printTabelle() {
+    var pr = B.print;
+    if (!pr) return '';
+    var kopf = '<h2 style="margin-top:22px"><span class="em"></span>Print- und Medienrechnungen</h2>';
+
+    if (!pr.zeilen || !pr.zeilen.length) {
+      return kopf + '<div class="card"><p class="muted" style="margin:0 0 8px">' +
+        esc(pr.note || 'Noch keine Rechnung erfasst.') + '</p>' +
+        '<p class="muted" style="margin:0;font-size:.84rem">So wird erfasst: in der Google-Tabelle, ' +
+        'die auch die Ads-Zahlen liefert, ein Blatt <b>Print</b> anlegen. Zeile 1 die Überschriften, ' +
+        'ab Zeile 2 je eine Rechnung:<br><b>A</b> Datum · <b>B</b> Medium · <b>C</b> Betrag netto · ' +
+        '<b>D</b> Notiz. Am nächsten Morgen steht sie hier.</p></div>';
+    }
+
+    // Auf den gewaehlten Monat eingrenzen, wenn einer gefiltert ist.
+    var zeilen = pr.zeilen, nurMonat = '';
+    if (filter.monat !== null) {
+      var schl = B.jahr + '-' + String(filter.monat + 1).padStart(2, '0');
+      zeilen = pr.zeilen.filter(function (z) { return z.monat === schl; });
+      nurMonat = ' · nur ' + B.monatsnamen[filter.monat];
+    }
+    var summe = zeilen.reduce(function (a, z) { return a + z.betrag; }, 0);
+
+    if (!zeilen.length) {
+      return kopf + '<div class="card"><p class="muted" style="margin:0">Für ' +
+        B.monatsnamen[filter.monat] + ' ist noch keine Rechnung erfasst. ' +
+        'Im ganzen Jahr sind es ' + pr.zeilen.length + ' über ' + e0(pr.summe) + '.</p></div>';
+    }
+
+    // Zeilen, die das Blatt enthielt, aber niemand deuten konnte. Die gehoeren
+    // sichtbar nach oben - sonst fehlt Geld im Budget und keiner merkt es.
+    var warnung = '';
+    if (pr.uebersprungen && pr.uebersprungen.length) {
+      warnung = '<div class="note warn"><b>' + pr.uebersprungen.length +
+        (pr.uebersprungen.length === 1 ? ' Zeile wurde übersprungen' : ' Zeilen wurden übersprungen') +
+        '</b>, weil Datum oder Betrag nicht lesbar waren:<br>' +
+        pr.uebersprungen.map(esc).join('<br>') + '</div>';
+    }
+
+    var zs = zeilen.map(function (z) {
+      return '<tr><td>' + esc(z.datum) + '</td><td><b>' + esc(z.medium) + '</b>' +
+        (z.notiz ? '<br><span class="muted" style="font-size:.8rem">' + esc(z.notiz) + '</span>' : '') +
+        '</td><td class="num">' + e2(z.betrag) + '</td></tr>';
+    }).join('');
+
+    return kopf + '<div class="card">' + warnung + '<table class="tbl"><thead><tr>' +
+      '<th>Datum</th><th>Medium</th><th class="num">Betrag netto</th></tr></thead>' +
+      '<tbody>' + zs + '</tbody>' +
+      '<tfoot><tr><td colspan="2"><b>Summe</b>' +
+      '<span class="muted" style="font-size:.8rem"> · ' + zeilen.length +
+      (zeilen.length === 1 ? ' Rechnung' : ' Rechnungen') + nurMonat + '</span></td>' +
+      '<td class="num"><b>' + e2(summe) + '</b></td></tr></tfoot></table>' +
+      '<div class="note">Diese Beträge stecken im Posten „Zeitung &amp; Print" weiter oben. ' +
+      'Erfasst wird im Blatt <b>Print</b> der Google-Tabelle; das Dashboard liest es jede Nacht.</div></div>';
   }
 
   function bindeFilter() {
+    var wahl = document.querySelectorAll('.variantenwahl .vbtn');
+    for (var w = 0; w < wahl.length; w++) {
+      wahl[w].addEventListener('click', function () {
+        if (this.dataset.var === gewaehlt) return;
+        zeigeFassung(this.dataset.var);
+        zeichneBudget();
+      });
+    }
     var m = el('fMonat');
     if (m) m.addEventListener('change', function () {
       filter.monat = this.value === '' ? null : parseInt(this.value, 10);
@@ -322,7 +454,7 @@
     var gemerkt = null;
     try { gemerkt = sessionStorage.getItem('stax-pass'); } catch (e) {}
     if (gemerkt) {
-      entsperre(gemerkt, D.budgetTresor).then(function (b) { B = b; zeichneBudget(); })
+      entsperre(gemerkt, D.budgetTresor).then(function (b) { uebernimm(b); zeichneBudget(); })
         .catch(function () { try { sessionStorage.removeItem('stax-pass'); } catch (e) {} zeichneBudget(); });
     } else {
       zeichneBudget();
