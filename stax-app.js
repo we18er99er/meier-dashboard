@@ -62,16 +62,30 @@
     return JSON.parse(new TextDecoder().decode(klar));
   }
 
+  /* PIN-Formular.
+   *
+   * Warum ein ECHTES <form> mit autocomplete="current-password": nur so bietet
+   * der Passwortmanager des Geraets an, die PIN zu speichern - und beim
+   * naechsten Mal entsperrt Face ID oder der Fingerabdruck das Feld. Das ist
+   * auf einer Seite ohne Server der einzige Weg zu "biometrisch": die Seite
+   * selbst prueft nichts, sie entschluesselt nur. Ein eigener Biometrie-Dialog
+   * waere Theater - er wuerde etwas abfragen, das den Schluessel nicht kennt.
+   *
+   * inputmode/pattern bringen auf dem Handy die Zahlentastatur, type=password
+   * verdeckt die Eingabe und haelt den Passwortmanager im Spiel. */
   function schlossFormular(hinweis) {
     return '<div class="card schloss">' +
       '<div class="schloss-ikon" aria-hidden="true">&#128274;</div>' +
       '<h3>Budget ist geschützt</h3>' +
-      '<p class="muted">Die Zahlen liegen verschlüsselt auf dieser Seite. Ohne Passwort sind sie auch im Quelltext nicht lesbar.</p>' +
-      '<form id="schlossForm" autocomplete="off">' +
-      '<input type="password" id="budgetPass" placeholder="Passwort" autocomplete="current-password" aria-label="Passwort für das Budget">' +
+      '<p class="muted">Die Zahlen liegen verschlüsselt auf dieser Seite. Ohne PIN sind sie auch im Quelltext nicht lesbar.</p>' +
+      '<form id="schlossForm" autocomplete="on">' +
+      '<input type="password" id="budgetPass" placeholder="PIN" inputmode="numeric" ' +
+        'pattern="[0-9]*" maxlength="12" autocomplete="current-password" ' +
+        'name="stax-budget-pin" aria-label="PIN für das Budget">' +
       '<button type="submit" class="knopf">Anzeigen</button>' +
-      '<label class="merken"><input type="checkbox" id="budgetMerken" checked> auf diesem Gerät merken</label>' +
+      '<label class="merken"><input type="checkbox" id="budgetMerken" checked> bis zum Schließen des Browsers merken</label>' +
       '</form>' +
+      '<p class="muted klein">Wenn das Gerät anbietet, die PIN zu speichern: annehmen. Dann genügt beim nächsten Mal Fingerabdruck oder Gesicht.</p>' +
       (hinweis ? '<p class="fehler">' + esc(hinweis) + '</p>' : '') +
       '</div>';
   }
@@ -82,13 +96,68 @@
    * zweite schrieb das Rohobjekt direkt nach B - dann stand der Budget-Reiter
    * leer da, sobald man sich einmal angemeldet hatte. Darum machen beide Wege
    * es jetzt an genau dieser Stelle. */
+  var ROH = null;      // der gebaute Stand, unberuehrt
+
   function uebernimm(roh) {
+    ROH = roh;
     // Aeltere Staende enthielten nur EINE Fassung - die wird hier eingepackt,
     // damit der Rest des Codes nur noch einen Fall kennt.
-    PAKET = roh && roh.fassungen ? roh
-      : { aktiv: 'A', fassungen: [{ id: 'A', name: 'Werbeplan', summe: roh.gesamt, daten: roh }] };
+    var arbeit = JSON.parse(JSON.stringify(roh));
+    frischeDazu(arbeit);
+    PAKET = arbeit && arbeit.fassungen ? arbeit
+      : { aktiv: 'A', fassungen: [{ id: 'A', name: 'Werbeplan', summe: arbeit.gesamt, daten: arbeit }] };
     zeigeFassung(PAKET.aktiv);
   }
+
+  /* Rechnungen, die seit dem letzten naechtlichen Bau eingetragen wurden,
+   * stehen noch nicht in den gebauten Zahlen. Damit die Summe im Budget
+   * stimmt, kommen sie hier dazu - auf dem Posten mit dem Kanal "Print".
+   * Gerechnet wird auf einer Kopie, nie auf ROH: sonst wuerde jeder neue
+   * Zeichendurchgang dieselben Betraege noch einmal addieren. */
+  function frischeDazu(paket) {
+    if (typeof window.STAX_PRINT_FRISCH !== 'function') return;
+    var frisch;
+    try { frisch = window.STAX_PRINT_FRISCH(); } catch (e) { return; }
+    if (!frisch || !frisch.monate || !Object.keys(frisch.monate).length) return;
+
+    (paket.fassungen || []).forEach(function (f) {
+      var d = f.daten;
+      if (!d || !d.posten) return;
+      var ziel = d.posten.filter(function (p) { return String(p.kanal) === 'Print'; })[0];
+      if (!ziel) return;                       // kein Print-Posten: nichts zu tun
+
+      var dazu = 0;
+      Object.keys(frisch.monate).forEach(function (m) {
+        var teile = m.split('-');
+        if (teile.length !== 2) return;
+        var idx = Number(teile[1]) - 1;        // "2027-03" -> 2
+        if (!(idx >= 0 && idx < 12)) return;
+        var betrag = Number(frisch.monate[m]) || 0;
+        if (ziel.monate && ziel.monate[idx]) {
+          ziel.monate[idx].ist = r2((ziel.monate[idx].ist || 0) + betrag);
+        }
+        dazu += betrag;
+      });
+      if (!dazu) return;
+      ziel.istBisher = r2((ziel.istBisher || 0) + dazu);
+      ziel.rest = r2((ziel.planJahr || 0) - ziel.istBisher);
+      if (typeof ziel.abweichung === 'number') {
+        ziel.abweichung = r2(ziel.istBisher - (ziel.planBisher || 0));
+      }
+      if (f.summe !== undefined && d.gesamtIst !== undefined) {
+        d.gesamtIst = r2((d.gesamtIst || 0) + dazu);
+      }
+    });
+  }
+
+  function r2(n) { return Math.round((Number(n) || 0) * 100) / 100; }
+
+  /* Das Print-Formular ruft das auf, wenn sich etwas geaendert hat. */
+  window.STAX_BUDGET_NEU = function () {
+    if (!ROH) return;
+    uebernimm(ROH);
+    zeichneBudget();
+  };
 
   async function versuche(passwort, merken, ziel) {
     ziel.innerHTML = '<div class="card"><p class="muted" style="margin:0">Einen Moment …</p></div>';
@@ -99,7 +168,7 @@
       zeichneBudget();
     } catch (e) {
       try { sessionStorage.removeItem('stax-pass'); } catch (e2) {}
-      ziel.innerHTML = schlossFormular('Das Passwort stimmt nicht.');
+      ziel.innerHTML = schlossFormular('Die PIN stimmt nicht.');
       bindeSchloss(ziel);
       var f = el('budgetPass'); if (f) f.focus();
     }
@@ -211,7 +280,12 @@
       var ist = istM[idx];
       var laeuft = idx === B.monatIdx;
       var vorbei = B.monatIdx >= 0 && idx < B.monatIdx;
-      var zeig = vorbei || laeuft;
+      /* Kuenftige Monate stehen normalerweise auf "-": dort kann noch nichts
+       * ausgegeben worden sein. Eine Print-Rechnung kann aber im Voraus
+       * eingetragen werden - eine Anzeige fuer Maerz, bezahlt im Januar.
+       * Steht dort Geld, wird es gezeigt, sonst fehlte es in der Monatszeile,
+       * waehrend die Summe oben es schon mitzaehlt. */
+      var zeig = vorbei || laeuft || ist > 0;
       var kl = !zeig ? 'kommt' : ampel(ist, laeuft ? plan * (B.monatsAnteil / 100) : plan);
       var gewaehlt = (filter.monat === idx) ? ' gewaehlt' : '';
       return '<tr class="' + (laeuft ? 'jetzt' : '') + gewaehlt + '" data-monat="' + idx + '">' +
@@ -449,7 +523,18 @@
   }
 
   // ---------- Start ----------
+  /* Seit die PIN die ganze App sperrt, laeuft dieser Code ueberhaupt erst,
+   * wenn schon entsperrt ist. Ein zweites Schloss vor dem Budget waere eine
+   * Zumutung ohne Gewinn - das Budget liegt darum im Klartext im bereits
+   * entschluesselten Paket und wird hier direkt uebernommen.
+   * Der Tresor-Weg bleibt fuer aeltere Staende stehen, in denen nur das
+   * Budget verschluesselt war. */
   function start() {
+    if (D.budgetKlar) {              // neuer Weg: ganze App war hinter der PIN
+      uebernimm(D.budgetKlar);
+      zeichneBudget();
+      return;
+    }
     if (!D.budgetTresor) return;                 // kein Budget eingebettet
     var gemerkt = null;
     try { gemerkt = sessionStorage.getItem('stax-pass'); } catch (e) {}

@@ -72,6 +72,12 @@ jobs:
           # Der Werbeplan selbst (Inhalt von budget-2027.json als ein JSON-String).
           # Er liegt bewusst NICHT im Repository, weil das oeffentlich ist.
           BUDGET_PLAN: ${{ secrets.BUDGET_PLAN }}
+          # Adresse der Google-Apps-Script-Web-App, die Print-Rechnungen
+          # entgegennimmt. Fehlt sie, erscheint im Budget-Reiter statt des
+          # Formulars der Hinweis, dass die Annahmestelle noch fehlt - die
+          # Seite wird trotzdem gebaut. Die Adresse landet nur im
+          # verschluesselten Teil der Seite.
+          PRINT_URL: ${{ secrets.PRINT_URL }}
         run: |
           node fetch-all.js
           node generate.js

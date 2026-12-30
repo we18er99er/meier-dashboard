@@ -13,6 +13,31 @@ const LEAD_EVENTS = [
 // Bewusst NICHT in LEAD_EVENTS: 'thementag_vortrag'. Das ist nur die Wahl des Vortrags
 // innerhalb einer bereits gezaehlten Anmeldung - es mitzuzaehlen wuerde doppelt zaehlen.
 
+
+/* In GA4 als Schluesselereignis markiert - JE PROPERTY, denn die Markierung
+ * gilt immer nur in der Property, in der sie gesetzt wurde.
+ *
+ * Wozu die Liste: GA4 zaehlt ein Schluesselereignis erst ab dem Tag der
+ * Markierung, rueckwirkend nichts. Ohne diese Liste stuende im Dashboard
+ * tagelang "ist noch kein Schluesselereignis", obwohl die Markierung laengst
+ * sitzt - daran ist der Nutzer bei termin_badwerk haengen geblieben.
+ *
+ * Von Hand gepflegt, weil der saubere Weg (GA4-Admin-API) eigene Rechte
+ * braeuchte. Ein Name zu viel faellt auf, sobald das Ereignis feuert und
+ * trotzdem nicht zaehlt. Stand 30.12.2026. */
+const MARKIERT_JE_PROPERTY = {
+  // Meier (333068678)
+  meier: new Set([
+    'bad_angebot_absenden', 'bewerbung_absenden', 'calendly_click', 'mail_click',
+    'purchase', 'telefon_click', 'termin_bad_ausstellung', 'termin_badwerk',
+    'termin_heizung_infoabend', 'thementag_anmeldung',
+    // am 30.12.2026 ergaenzt, Formular-Anfragen der Danke-Seiten:
+    'anfrage_bad', 'anfrage_dusche', 'anfrage_heizung', 'anfrage_klima',
+    'anfrage_rueckruf', 'anfrage_waermepumpe',
+  ]),
+  // Badwerk (519485320) - dort ist bislang nichts markiert.
+  badwerk: new Set([]),
+};
 function num(v) { return v == null ? 0 : Number(v); }
 
 // GA4 report with two date ranges -> returns totals for [current, previous]
@@ -88,6 +113,11 @@ async function ga4Leads(token, from, to, property) {
 // Schluesselereignis markiert sind - genau die kann Google Ads importieren.
 // Faellt die Metrik aus (aeltere API-Antwort), bleiben wenigstens die Zahlen.
 async function ga4AlleEreignisse(token, from, to, property) {
+  /* Welche Markierungsliste gilt? Die Badwerk-Property kennen wir beim Namen,
+   * alles andere ist Meier. */
+  const markiert = String(property) === String(GA4_PROPERTY_BADWERK)
+    ? MARKIERT_JE_PROPERTY.badwerk
+    : MARKIERT_JE_PROPERTY.meier;
   const body = {
     dateRanges: [{ startDate: iso(from), endDate: iso(to) }],
     dimensions: [{ name: 'eventName' }],
@@ -102,12 +132,24 @@ async function ga4AlleEreignisse(token, from, to, property) {
     r = await ga4RunReport(token, body, property);
   }
   const hatKey = (r.metricHeaders || []).length > 1;
-  return (r.rows || []).map((row) => ({
-    name: row.dimensionValues[0].value,
-    anzahl: num(row.metricValues[0].value),
-    schluessel: hatKey ? num(row.metricValues[1].value) : 0,
-    istSchluesselereignis: hatKey ? num(row.metricValues[1].value) > 0 : null,
-  })).sort((a, b) => b.anzahl - a.anzahl);
+  return (r.rows || []).map((row) => {
+    const name = row.dimensionValues[0].value;
+    const gezaehlt = hatKey ? num(row.metricValues[1].value) > 0 : null;
+    return {
+      name,
+      anzahl: num(row.metricValues[0].value),
+      schluessel: hatKey ? num(row.metricValues[1].value) : 0,
+      /* Zwei Dinge, die leicht zu verwechseln sind: GA4 ZAEHLT ein
+       * Schluesselereignis erst ab dem Tag, an dem man es markiert -
+       * rueckwirkend passiert nichts. Wer heute markiert, sieht also noch
+       * tagelang eine Null, obwohl die Markierung sitzt.
+       * Frueher schlossen wir allein aus dieser Null "ist kein
+       * Schluesselereignis" und warnten weiter. Genau darueber ist der
+       * Nutzer bei termin_badwerk gestolpert.
+       * Darum gilt jetzt: gezaehlt ODER in der gepflegten Liste unten. */
+      istSchluesselereignis: gezaehlt === null ? null : (gezaehlt || markiert.has(name)),
+    };
+  }).sort((a, b) => b.anzahl - a.anzahl);
 }
 
 // Badwerk liegt in einer EIGENEN GA4-Property. Ist das Dienstkonto dort noch nicht
