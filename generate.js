@@ -18,7 +18,10 @@ const convf = (n) => {
   return Math.abs(z - Math.round(z)) < 0.05 ? nf(z) : pf1(z);
 };
 const eur = (n) => new Intl.NumberFormat('de-DE', { style: 'currency', currency: 'EUR' }).format(n || 0);
-const dt = (isoStr) => new Date(isoStr).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' });
+/* Gebaut wird auf einem GitHub-Rechner, der in UTC laeuft. Ohne timeZone zeigte der
+ * Stand darum die Londoner Uhr im deutschen Format - im Winter eine Stunde zu frueh,
+ * im Sommer zwei. Wer morgens reinschaut, haelt die Seite dann faelschlich fuer alt. */
+const dt = (isoStr) => new Date(isoStr).toLocaleString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit', timeZone: 'Europe/Berlin' });
 const dateOnly = (s) => new Date(s).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' });
 
 // trend vs previous; higherIsBetter=false for e.g. search position
