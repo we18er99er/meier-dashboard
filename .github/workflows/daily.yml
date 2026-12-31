@@ -1,20 +1,24 @@
-name: Dashboard taeglich aktualisieren
+name: Dashboard stuendlich aktualisieren
 
 on:
   # GitHub fuehrt Zeitplaene nur "nach Moeglichkeit" aus. Im August 2026 kamen die Laeufe
-  # erst 45-115 Min zu spaet, am 27.08. um 11 Std, am 28.08. gar nicht -- das Dashboard war
-  # dann einen ganzen Tag alt. Deshalb mehrere Anlaeufe ueber den Tag verteilt: faellt einer
-  # aus, faengt der naechste es auf.
+  # erst 45-115 Min zu spaet, am 27.08. um 11 Std, am 28.08. gar nicht. Am 31.12.2026 fielen
+  # gleich beide Vormittagslaeufe aus: Um 12:58 DE stand noch der Stand vom Vorabend 23:44.
   #
-  # Warum NICHT stuendlich: Die Daten aendern sich nur einmal taeglich. Das Ads-Script
-  # schreibt zwischen 04:00-05:00 UTC ins Sheet, GA4 liefert Zahlen bis "gestern",
-  # Search Console hinkt drei Tage hinterher. 24 Laeufe wuerden 23-mal dasselbe bauen --
-  # und im Fehlerfall 24 Meldungen pro Tag erzeugen, in denen ein echtes Problem untergeht.
+  # Darum stuendlich statt vier fester Zeiten. Faellt ein Lauf aus, faengt ihn der naechste
+  # eine Stunde spaeter auf, statt erst Stunden spaeter -- die Seite ist nie mehr als gut
+  # eine Stunde alt. Nachts wird nicht gebaut, da passiert nichts.
+  #
+  # Was dadurch wirklich frischer wird: Print-Rechnungen (erscheinen, sobald eingetragen)
+  # und die Meta-Tageszahlen. Google Ads kommt ueber das Ads-Script, das nur nachts ins
+  # Sheet schreibt; GA4 liefert im Wesentlichen bis gestern, die Search Console hinkt drei
+  # Tage hinterher. Diese drei bauen oefter dasselbe -- das kostet nichts (oeffentliches
+  # Repo, ~40 s je Lauf) und ist der Preis dafuer, dass ein verschluckter Lauf nicht mehr
+  # auffaellt.
   schedule:
-    - cron: '12 6 * * *'    # 06:12 UTC = ~08:12 DE -- Hauptlauf, nach dem Ads-Script
-    - cron: '12 9 * * *'    # ~11:12 DE -- faengt einen verschluckten Hauptlauf auf
-    - cron: '12 13 * * *'   # ~15:12 DE
-    - cron: '12 17 * * *'   # ~19:12 DE -- letzte Chance des Tages
+    # 05:12-19:12 UTC = 06:12-20:12 DE im Winter, 07:12-21:12 DE in der Sommerzeit.
+    # GitHub-cron kennt nur UTC und rechnet die Zeitumstellung nicht mit.
+    - cron: '12 5-19 * * *'
   workflow_dispatch:        # erlaubt manuelles Starten per Knopf
   push:
     branches: [main]        # bei Code-Aenderungen sofort neu veroeffentlichen
