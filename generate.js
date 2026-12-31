@@ -107,12 +107,31 @@ const suchKarte = kpi({
   trend: trendBadge(sc.last28.clicks, sc.prev28.clicks),
   expl: 'Aus der unbezahlten Suche auf meier-shk.com. Vorperiode: ' + nf(sc.prev28.clicks) + '.',
 });
-const suchHinweisBadwerk = kpi({
-  name: 'lupe', farbe: 'messing',
-  label: 'Google-Suche · Klicks (28 T.)', wert: '—',
-  expl: 'Für badwerk-breisgau.de ist die Search Console noch nicht angebunden. '
-      + 'Die Zahl oben links kommt aus Analytics und steht schon.',
-});
+/* Seit 31.12.2026 ist auch badwerk-breisgau.de angebunden (eigene Domain-Property,
+ * Dienstkonto als eingeschraenkter Nutzer). Fehlt der Zugriff doch einmal, faellt
+ * die Karte auf den alten Hinweis zurueck, statt eine leere Zahl zu zeigen. */
+const bwSc = bw && bw.searchConsole && bw.searchConsole.status === 'live'
+  ? bw.searchConsole : null;
+/* Beide Marken teilen denselben Zeitraum: bis vor drei Tagen, weil die
+ * Search Console so lange nachhinkt. */
+const scZeitraum = dateOnly(d.dateInfo.scRange28[0]) + '–' + dateOnly(d.dateInfo.scRange28[1]);
+const suchHinweisBadwerk = bwSc
+  ? kpi({
+      name: 'lupe', farbe: 'tephrit',
+      label: 'Google-Suche · Klicks (28 T.)', wert: nf(bwSc.last28.clicks),
+      trend: trendBadge(bwSc.last28.clicks, bwSc.prev28.clicks),
+      expl: 'Aus der unbezahlten Suche auf badwerk-breisgau.de. Vorperiode: '
+          + nf(bwSc.prev28.clicks) + '. Eingeblendet wurde die Marke '
+          + nf(bwSc.last28.impressions) + '-mal (vorher ' + nf(bwSc.prev28.impressions)
+          + '), Durchschnittsposition ' + pf1(bwSc.last28.position)
+          + ' (vorher ' + pf1(bwSc.prev28.position) + ').',
+    })
+  : kpi({
+      name: 'lupe', farbe: 'messing',
+      label: 'Google-Suche · Klicks (28 T.)', wert: '—',
+      expl: 'Für badwerk-breisgau.de ist die Search Console noch nicht angebunden. '
+          + 'Die Zahl oben links kommt aus Analytics und steht schon.',
+    });
 
 // --- Budget verschluesseln -------------------------------------------------
 // Ohne BUDGET_PASS wird NICHTS eingebettet. Das ist Absicht: lieber ein Reiter,
@@ -240,6 +259,44 @@ function markenLeiste() {
   </div>`;
 }
 
+/* Der Suchzahlen-Abschnitt, frueher fest an meier-shk.com geklebt. Seit Badwerk
+ * eine eigene Search-Console-Property hat, wird er JE MARKE gebaut: sonst stuenden
+ * unter dem Badwerk-Reiter die Zahlen von Meier. Summiert wird NICHT - eine
+ * addierte Durchschnittsposition waere eine Zahl, die es nicht gibt. */
+function suchBlock(s, domain, zeitraum) {
+  if (!s) {
+    return `
+  <h2><span class="em"></span>Google-Suche (Sichtbarkeit)</h2>
+  <div class="card pending"><p style="margin:0">Für ${domain} ist die Search Console noch nicht angebunden.</p></div>`;
+  }
+  const namensHinweis = domain === 'meier-shk.com'
+    ? '<div class="note"><b>Wichtig zu verstehen:</b> Die meisten Klicks kommen über deinen <b>Namen</b> („Stefan Meier", „Meier Eichstetten"). Das ist top für Bekanntheit, heißt aber: Bei allgemeinen Suchen wie „Bad sanieren" oder „Wärmepumpe" wirst du noch selten gefunden. Genau da setzen die neuen Google-Ads-Kampagnen an — und langfristig die Suchmaschinen-Optimierung.</div>'
+    : '<div class="note"><b>Kurz erklärt:</b> „Anzeigen" heißt, die Seite stand in der Google-Trefferliste — gesehen hat sie deshalb noch niemand zwingend. Eine Ø-Position jenseits der 20 bedeutet: zweite Trefferseite oder weiter hinten, dort wird praktisch nie geklickt.</div>';
+  return `
+  <h2><span class="em"></span>Google-Suche (Sichtbarkeit) <span class="muted" style="font-weight:400;font-size:.85rem">${domain} · ${zeitraum}</span></h2>
+  <div class="grid">
+    ${kpi({ name:'auge', farbe:'gold', label:'Impressionen', wert:nf(s.last28.impressions),
+      trend:trendBadge(s.last28.impressions, s.prev28.impressions),
+      expl:'So oft wurdest du in Google angezeigt.' })}
+    ${kpi({ name:'zeiger', farbe:'gruen', label:'Klicks', wert:nf(s.last28.clicks),
+      trend:trendBadge(s.last28.clicks, s.prev28.clicks),
+      expl:'So oft wurde auf dich geklickt.' })}
+    ${kpi({ name:'pfeil', farbe:'tephrit', label:'Klickrate (CTR)', wert:pf1(s.last28.ctr * 100) + ' %',
+      trend:trendBadge(s.last28.ctr, s.prev28.ctr),
+      expl:'Von 100 Anzeigen bei Google, wie viele klicken.' })}
+    ${kpi({ name:'ziel', farbe:'messing', label:'Ø Position', wert:pf1(s.last28.position),
+      trend:trendBadge(s.last28.position, s.prev28.position, false),
+      expl:'Deine Platzierung (1 = ganz oben). Kleiner ist besser.' })}
+  </div>
+
+  <h2 style="margin-top:22px"><span class="em"></span>Top-Suchbegriffe</h2>
+  <div class="card">
+    <table><thead><tr><th>Suchbegriff bei Google</th><th class="num">Klicks</th><th class="num">Anzeigen</th><th class="num">Ø Pos.</th></tr></thead>
+    <tbody>${queryRows(s)}</tbody></table>
+  </div>
+  ${namensHinweis}`;
+}
+
 function websiteBlock(q, suchzeile) {
   const vis7 = q.week.current.totalUsers, vis7p = q.week.previous.totalUsers;
   const visY = q.yesterday.totalUsers, visYp = q.dayBefore.totalUsers;
@@ -302,8 +359,8 @@ function leadRows(q) {
   }).join('');
 }
 
-function queryRows() {
-  return sc.topQueries.slice(0, 8).map((q) =>
+function queryRows(quelle) {
+  return (quelle || sc).topQueries.slice(0, 8).map((q) =>
     `<tr><td>${q.query}</td><td class="num">${nf(q.clicks)}</td><td class="num">${nf(q.impressions)}</td><td class="num">${pf1(q.position)}</td></tr>`
   ).join('');
 }
@@ -1244,34 +1301,11 @@ let html = `<meta charset="utf-8">
   <section class="pane" id="p-website" role="tabpanel">
   ${markenLeiste()}
   <div id="markenBloecke">
-    <div class="markenblock" data-marke="meier">${websiteBlock(ga, suchKarte)}</div>
+    <div class="markenblock" data-marke="meier">${websiteBlock(ga, suchKarte)}${suchBlock(sc, 'meier-shk.com', scZeitraum)}</div>
     ${bw && bw.ga4 ? `
-    <div class="markenblock" data-marke="badwerk" hidden>${websiteBlock(bw.ga4, suchHinweisBadwerk)}</div>
-    <div class="markenblock" data-marke="beide" hidden>${websiteBlock(addiereGa(ga, bw.ga4), suchKarte)}</div>` : ''}
+    <div class="markenblock" data-marke="badwerk" hidden>${websiteBlock(bw.ga4, suchHinweisBadwerk)}${suchBlock(bwSc, 'badwerk-breisgau.de', scZeitraum)}</div>
+    <div class="markenblock" data-marke="beide" hidden>${websiteBlock(addiereGa(ga, bw.ga4), suchKarte)}${suchBlock(sc, 'meier-shk.com', scZeitraum)}${suchBlock(bwSc, 'badwerk-breisgau.de', scZeitraum)}</div>` : ''}
   </div>
-
-  <h2><span class="em"></span>Google-Suche (Sichtbarkeit) <span class="muted" style="font-weight:400;font-size:.85rem">(${dateOnly(d.dateInfo.scRange28[0])}–${dateOnly(d.dateInfo.scRange28[1])})</span></h2>
-  <div class="grid">
-    ${kpi({ name:'auge', farbe:'gold', label:'Impressionen', wert:nf(sc.last28.impressions),
-      trend:trendBadge(sc.last28.impressions, sc.prev28.impressions),
-      expl:'So oft wurdest du in Google angezeigt.' })}
-    ${kpi({ name:'zeiger', farbe:'gruen', label:'Klicks', wert:nf(sc.last28.clicks),
-      trend:trendBadge(sc.last28.clicks, sc.prev28.clicks),
-      expl:'So oft wurde auf dich geklickt.' })}
-    ${kpi({ name:'pfeil', farbe:'tephrit', label:'Klickrate (CTR)', wert:pf1(sc.last28.ctr * 100) + ' %',
-      trend:trendBadge(sc.last28.ctr, sc.prev28.ctr),
-      expl:'Von 100 Anzeigen bei Google, wie viele klicken.' })}
-    ${kpi({ name:'ziel', farbe:'messing', label:'Ø Position', wert:pf1(sc.last28.position),
-      trend:trendBadge(sc.last28.position, sc.prev28.position, false),
-      expl:'Deine Platzierung (1 = ganz oben). Kleiner ist besser.' })}
-  </div>
-
-  <h2 style="margin-top:22px"><span class="em"></span>Top-Suchbegriffe</h2>
-  <div class="card">
-    <table><thead><tr><th>Suchbegriff bei Google</th><th class="num">Klicks</th><th class="num">Anzeigen</th><th class="num">Ø Pos.</th></tr></thead>
-    <tbody>${queryRows()}</tbody></table>
-  </div>
-  <div class="note"><b>Wichtig zu verstehen:</b> Die meisten Klicks kommen über deinen <b>Namen</b> („Stefan Meier", „Meier Eichstetten"). Das ist top für Bekanntheit, heißt aber: Bei allgemeinen Suchen wie „Bad sanieren" oder „Wärmepumpe" wirst du noch selten gefunden. Genau da setzen die neuen Google-Ads-Kampagnen an — und langfristig die Suchmaschinen-Optimierung.</div>
 
   <h2><span class="em"></span>Kleines Wörterbuch</h2>
   <div class="card gloss">
@@ -1416,8 +1450,16 @@ let html = `<meta charset="utf-8">
   html = html.replace(/<table(\s[^>]*)?>/g, '<div class="tscroll"><table$1>')
              .replace(/<\/table>/g, '</table></div>');
   const nachher = (html.match(/class="tscroll"/g) || []).length;
+  /* stax-print.js baut seine Tabelle erst im Browser und bringt den Rahmen
+   * selbst mit. Dieser eine Treffer steht als Text im eingebetteten Skript und
+   * wird hier mitgezaehlt - erwartet ist darum genau EIN Rahmen mehr als
+   * Tabellen. Ohne diese Zeile warnte der Lauf jeden Tag grundlos, und eine
+   * Warnung, die immer kommt, liest irgendwann niemand mehr. */
+  const ueberhangAusSkript = 1;
+  const stimmt = nachher === vorher + ueberhangAusSkript;
   console.log('Tabellen im Scrollrahmen: ' + nachher + ' von ' + vorher +
-    (nachher === vorher ? '' : ' - ACHTUNG, Zahlen stimmen nicht ueberein'));
+    ' (+' + ueberhangAusSkript + ' aus stax-print.js)' +
+    (stimmt ? '' : ' - ACHTUNG, Zahlen stimmen nicht ueberein'));
 }
 
 const SCHNITT = '<!--STAX-SCHNITT-->';

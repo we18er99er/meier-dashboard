@@ -2,7 +2,7 @@
 // Writes data.json with all metrics used by the dashboard.
 const fs = require('fs');
 const path = require('path');
-const { getAccessToken, ga4RunReport, scQuery, iso, daysAgo, GA4_PROPERTY, GA4_PROPERTY_BADWERK } = require('./lib');
+const { getAccessToken, ga4RunReport, scQuery, iso, daysAgo, GA4_PROPERTY, GA4_PROPERTY_BADWERK, SC_SITE_BADWERK } = require('./lib');
 const { baueAlleFassungen, ladePlan } = require('./budget');
 
 const LEAD_EVENTS = [
@@ -155,6 +155,39 @@ async function ga4AlleEreignisse(token, from, to, property) {
 // Badwerk liegt in einer EIGENEN GA4-Property. Ist das Dienstkonto dort noch nicht
 // als Betrachter eingetragen, antwortet Google mit 403 - dann sagt die Seite das,
 // statt stillschweigend eine leere Marke zu zeigen.
+/* Suchzahlen fuer Badwerk aus der eigenen Search-Console-Property.
+ * Bewusst in einem EIGENEN try: Fehlt dem Dienstkonto dort der Zugriff, soll nur
+ * dieser Teil leer bleiben - die GA4-Zahlen von Badwerk kommen trotzdem durch.
+ * Zeitraum wie bei Meier: bis vor drei Tagen, denn die Search Console hinkt nach. */
+async function fetchBadwerkSuche(token) {
+  const S = SC_SITE_BADWERK;
+  const totals = async (from, to) => {
+    const r = await scQuery(token, { startDate: iso(from), endDate: iso(to), dimensions: [], rowLimit: 1 }, S);
+    const x = (r.rows && r.rows[0]) || { clicks: 0, impressions: 0, ctr: 0, position: 0 };
+    return { clicks: x.clicks, impressions: x.impressions, ctr: x.ctr, position: x.position };
+  };
+  try {
+    const [last28, prev28, queries, pages] = await Promise.all([
+      totals(daysAgo(30), daysAgo(3)),
+      totals(daysAgo(58), daysAgo(31)),
+      scQuery(token, { startDate: iso(daysAgo(30)), endDate: iso(daysAgo(3)), dimensions: ['query'], rowLimit: 10 }, S),
+      scQuery(token, { startDate: iso(daysAgo(30)), endDate: iso(daysAgo(3)), dimensions: ['page'], rowLimit: 6 }, S),
+    ]);
+    return {
+      status: 'live',
+      last28, prev28,
+      topQueries: (queries.rows || []).map((r) => ({
+        query: r.keys[0], clicks: r.clicks, impressions: r.impressions, position: r.position,
+      })),
+      topPages: (pages.rows || []).map((r) => ({
+        page: r.keys[0], clicks: r.clicks, impressions: r.impressions,
+      })),
+    };
+  } catch (e) {
+    return { status: 'pending', note: 'Badwerk-Suchzahlen fehlen noch: ' + e.message };
+  }
+}
+
 async function fetchBadwerk(token) {
   const M = ['totalUsers', 'sessions', 'screenPageViews'];
   try {
@@ -172,9 +205,11 @@ async function fetchBadwerk(token) {
         ga4Leads(token, daysAgo(7), daysAgo(1), GA4_PROPERTY_BADWERK),
         ga4Leads(token, daysAgo(28), daysAgo(1), GA4_PROPERTY_BADWERK),
       ]);
+    const searchConsole = await fetchBadwerkSuche(token);
     return {
       status: 'live',
       property: GA4_PROPERTY_BADWERK,
+      searchConsole,
       nutzer28: m.current.totalUsers,
       sitzungen28: m.current.sessions,
       ereignisse,

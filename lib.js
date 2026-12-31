@@ -7,6 +7,9 @@ const KEY_PATH = path.join(__dirname, 'sa-key.json');
 const GA4_PROPERTY = '333068678';          // Meier Sanitaer
 const GA4_PROPERTY_BADWERK = '519485320';  // Badwerk Breisgau
 const SC_SITE = 'https://www.meier-shk.com/';
+// Badwerk ist eine DOMAIN-Property (deckt www und ohne www, http und https ab),
+// Meier dagegen nur ein URL-Praefix. Darum die unterschiedliche Schreibweise.
+const SC_SITE_BADWERK = 'sc-domain:badwerk-breisgau.de';
 
 function b64url(input) {
   return Buffer.from(input).toString('base64')
@@ -61,9 +64,9 @@ async function ga4RunReport(token, body, property) {
   return j;
 }
 
-async function scQuery(token, body) {
+async function scQuery(token, body, site = SC_SITE) {
   const res = await fetch(
-    `https://searchconsole.googleapis.com/webmasters/v3/sites/${encodeURIComponent(SC_SITE)}/searchAnalytics/query`,
+    `https://searchconsole.googleapis.com/webmasters/v3/sites/${encodeURIComponent(site)}/searchAnalytics/query`,
     { method: 'POST', headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
   );
   const j = await res.json();
@@ -71,4 +74,4 @@ async function scQuery(token, body) {
   return j;
 }
 
-module.exports = { getAccessToken, ga4RunReport, scQuery, iso, daysAgo, GA4_PROPERTY, GA4_PROPERTY_BADWERK, SC_SITE };
+module.exports = { getAccessToken, ga4RunReport, scQuery, iso, daysAgo, GA4_PROPERTY, GA4_PROPERTY_BADWERK, SC_SITE, SC_SITE_BADWERK };
