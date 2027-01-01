@@ -35,8 +35,12 @@ const MARKIERT_JE_PROPERTY = {
     'anfrage_bad', 'anfrage_dusche', 'anfrage_heizung', 'anfrage_klima',
     'anfrage_rueckruf', 'anfrage_waermepumpe',
   ]),
-  // Badwerk (519485320) - dort ist bislang nichts markiert.
-  badwerk: new Set([]),
+  /* Badwerk (519485320). Am 31.12.2026 in der Oberflaeche nachgesehen: der Stern
+   * bei termin_badwerk ist gefuellt, Stream "Badwerk Webseite". Hier stand bis
+   * dahin faelschlich eine leere Liste - die Markierung vom 30.12. war nie
+   * nachgetragen worden. close_convert_lead und qualify_lead trage ich NICHT
+   * ein: die sind von GA4 vorangelegt, haben keine Streamdaten und feuern nie. */
+  badwerk: new Set(['termin_badwerk']),
 };
 function num(v) { return v == null ? 0 : Number(v); }
 
