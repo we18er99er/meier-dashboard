@@ -1,0 +1,20 @@
+name: STAX-Neubau anstossen
+
+# Dieser Zweig enthaelt nur diesen Ausloeser, keinen STAX-Code.
+# GitHub laesst geplante Laeufe (cron) immer wieder aus. Darum schiebt eine
+# Windows-Aufgabe tagsueber stuendlich einen Commit hierher; der startet den
+# normalen Bau "daily.yml" auf main.
+on:
+  push:
+    branches: [anstoss]
+
+permissions:
+  actions: write
+
+jobs:
+  anstossen:
+    runs-on: ubuntu-latest
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh workflow run daily.yml --ref main -R "$GITHUB_REPOSITORY"
